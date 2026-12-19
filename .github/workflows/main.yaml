@@ -30,7 +30,7 @@ jobs:
       - name: Setup Python/uv + deps
         uses: ./.github/actions/setup-python
         with:
-          python-version: "3.13"
+          python-version: "3.14"
           install-args: "--frozen"
 
       - name: Run checks
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
 
     steps:
       - uses: actions/checkout@v7
@@ -68,7 +68,7 @@ jobs:
       - name: Setup Python/uv + deps
         uses: ./.github/actions/setup-python
         with:
-          python-version: "3.13"
+          python-version: "3.14"
           install-args: "--frozen"
 
       - name: Build docs

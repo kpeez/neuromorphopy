@@ -7,9 +7,9 @@ CLI and Python library for downloading neuron morphologies from NeuroMorpho.org,
 - Run `just check`, `just test`, and `just docs-test` before opening or updating a PR.
 - `just check` is non-mutating (`ruff format --check`, `ruff check .`, `ty check .`). Run `just fix` to apply Ruff formatting and autofixes.
 - Run `uv run prek run --all-files --show-diff-on-failure` to match the CI check job, which also runs file hygiene and `validate-pyproject` hooks alongside `ty check`.
-- Run `just install` in a fresh clone to sync locked dependencies (`uv sync --all-extras --locked --python=3.13`) and install `prek` hooks from `.pre-commit-config.yaml`.
+- Run `just install` in a fresh clone to sync locked dependencies (`uv sync --all-extras --locked --python=3.14`) and install `prek` hooks from `.pre-commit-config.yaml`.
 - Expect `just update` to enable new Ruff rules because `pyproject.toml` sets no `select` filter. Prefer real fixes over `# noqa` comments.
-- CI (`.github/workflows/main.yaml`) runs on pushes to `main` and non-draft PRs, covering `prek`, `ty`, `pytest` on Python 3.11 through 3.13, and `mkdocs build --strict`.
+- CI (`.github/workflows/main.yaml`) runs on pushes to `main` and non-draft PRs, covering `prek`, `ty`, `pytest` on Python 3.11 through 3.14, and `mkdocs build --strict`.
 
 ## Library and API invariants
 

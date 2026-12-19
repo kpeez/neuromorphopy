@@ -7,7 +7,7 @@ default:
 # install the virtual environment and pre-commit hooks
 install:
   @echo "📦 Creating virtual environment"
-  @uv sync --all-extras --locked --python=3.13
+  @uv sync --all-extras --locked --python=3.14
   @echo "🛠️ Installing developer tools..."
   @uv run prek install
 
