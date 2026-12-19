@@ -16,15 +16,6 @@ def sample_query_dict():
     }
 
 
-@pytest.fixture
-def sample_swc_content():
-    return """# n T x y z R P
-1 1 0.0 0.0 0.0 1.0 -1
-2 3 1.0 1.0 1.0 0.5 1
-3 3 2.0 2.0 2.0 0.5 2
-"""
-
-
 @pytest.fixture(autouse=True)
 def mock_api_fields(mocker):
     """Mock the NeuroMorpho API fields endpoint to prevent network calls during tests."""

@@ -23,7 +23,6 @@ import pandas as pd
 NEUROMORPHO = "https://neuromorpho.org"
 NEUROMORPHO_API = "https://neuromorpho.org/api"
 USER_AGENT = f"neuromorphopy/{version('neuromorphopy')}"
-NEURON_INFO = f"{NEUROMORPHO}/neuron_info.jsp?neuron_name="
 
 
 def get_neuromorpho_ssl_context() -> ssl.SSLContext:
