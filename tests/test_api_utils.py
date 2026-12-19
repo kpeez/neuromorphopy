@@ -124,6 +124,13 @@ def test_group_path_parts_keeps_falsy_values_and_marks_missing_ones():
     ]
 
 
+def test_group_path_parts_names_a_whitespace_only_value_unknown():
+    """A whitespace-only value is not missing, but strips to an empty, unsafe folder name."""
+    neuron = {"spaces": "   ", "space_list": [" "]}
+
+    assert group_path_parts(neuron, "spaces,space_list") == ["unknown", "unknown"]
+
+
 def test_group_path_parts_caps_long_values_and_keeps_them_distinct():
     """A cell_type over 255 bytes made the folder name too long (OSError errno 36)."""
     long_a = ["interneuron"] * 30
