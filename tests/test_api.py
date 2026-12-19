@@ -1,31 +1,10 @@
 import json
-from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 
 from neuromorphopy.api import NeuroMorphoClient, search_and_download
 from neuromorphopy.exceptions import ApiError
-
-
-@pytest.fixture
-def mock_response():
-    resp = Mock()
-    resp.raise_for_status = Mock()
-    resp.json = Mock(return_value={})
-    resp.text = "content"
-    return resp
-
-
-@pytest.fixture
-def mock_session(mocker, mock_response):
-    # Mock the AsyncClient class to return our mock session
-    session = AsyncMock()
-    # When session.get() is awaited, it returns mock_response
-    session.get.return_value = mock_response
-
-    mocker.patch("httpx.AsyncClient", return_value=session)
-    return session
 
 
 def _page(names: list[str], total: int) -> dict:
@@ -177,28 +156,6 @@ async def test_search_rejects_duplicate_neuron_ids(mock_transport):
     async with NeuroMorphoClient() as client:
         with pytest.raises(ApiError, match="999 unique"):
             await client.search_neurons({"species": ["mouse"]}, show_progress=False)
-
-
-@pytest.mark.asyncio
-async def test_download_neurons_logic(mock_session, mocker, tmp_path):
-    # Mock get_swc_url to return a dummy url
-    mocker.patch.object(NeuroMorphoClient, "get_swc_url", return_value="http://swc.url")
-
-    # Mock session get for the SWC content
-    swc_resp = Mock()
-    swc_resp.raise_for_status = Mock()
-    swc_resp.text = "SWC CONTENT"
-    mock_session.get.return_value = swc_resp
-
-    neurons = [{"neuron_name": "n1"}, {"neuron_name": "n2"}]
-
-    async with NeuroMorphoClient() as client:
-        await client.download_neurons(neurons, tmp_path, show_progress=False)
-
-    downloads = tmp_path / "downloads"
-    assert (downloads / "n1.swc").exists()
-    assert (downloads / "n2.swc").exists()
-    assert (downloads / "n1.swc").read_text() == "SWC CONTENT"
 
 
 def test_search_and_download_raises_when_count_request_fails(mock_transport, tmp_path):

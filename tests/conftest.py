@@ -1,3 +1,6 @@
+import logging
+import socket
+
 import httpx
 import pytest
 
@@ -82,3 +85,21 @@ def mock_transport(mocker):
 def no_retry_delay(monkeypatch):
     """Retry at once in tests."""
     monkeypatch.setattr("neuromorphopy.api.RETRY_BASE_DELAY", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Fail any test that opens a real network connection."""
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("tests must not open network connections")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+
+
+@pytest.fixture(autouse=True)
+def reset_package_logger():
+    """Drop handlers that a CLI run attached to streams that close after the test."""
+    yield
+    logging.getLogger("neuromorphopy").handlers.clear()

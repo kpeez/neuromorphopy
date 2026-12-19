@@ -5,6 +5,7 @@ import typer
 import yaml
 from typer.testing import CliRunner
 
+from neuromorphopy import DownloadSummary
 from neuromorphopy.cli import app
 
 runner = CliRunner()
@@ -36,7 +37,8 @@ def test_download_calls_search(tmp_path, mocker, sample_query_dict):
     mock_logger = mock_get_logger.return_value
 
     # Mock search_and_download
-    mock_search = mocker.patch("neuromorphopy.cli.search_and_download", return_value=10)
+    summary = DownloadSummary(written=10, skipped=0, failed=0, manifest_path=tmp_path / "m.csv")
+    mock_search = mocker.patch("neuromorphopy.cli.search_and_download", return_value=summary)
 
     result = runner.invoke(app, ["download", str(query_file)])
 

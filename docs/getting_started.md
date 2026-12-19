@@ -101,6 +101,7 @@ This will:
 - Create the output directory (`./my_neurons` in this case, defaults to `./neurons`).
 - Download all matching neuron SWC files into the `downloads/` subdirectory.
 - Save a `metadata.csv` file in the output directory with information about the downloaded neurons.
+- Record each download outcome in `download_manifest.csv` in the output directory. Run the same command again to retry failed downloads; verified files are skipped.
 - Create a log file in the output directory.
 
 ## Understanding the Downloaded Data
