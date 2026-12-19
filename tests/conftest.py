@@ -1,3 +1,4 @@
+import httpx
 import pytest
 
 
@@ -49,3 +50,29 @@ def mock_api_fields(mocker):
 
     mock_get.side_effect = side_effect
     return mock_get
+
+
+@pytest.fixture
+def mock_transport(mocker):
+    """Route every NeuroMorphoClient request to a handler instead of the network.
+
+    Call the fixture with a handler `(httpx.Request) -> httpx.Response`. It returns the list of
+    requests that the client sent.
+    """
+    real_async_client = httpx.AsyncClient
+
+    def install(handler):
+        requests: list[httpx.Request] = []
+
+        def record(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return handler(request)
+
+        transport = httpx.MockTransport(record)
+        mocker.patch(
+            "neuromorphopy.api.httpx.AsyncClient",
+            side_effect=lambda **kwargs: real_async_client(transport=transport, **kwargs),
+        )
+        return requests
+
+    return install

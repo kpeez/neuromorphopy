@@ -61,71 +61,44 @@ class NeuroMorphoClient:
             raise RuntimeError("Session not initialized. Use 'async with NeuroMorphoClient()'.")
         return self.session
 
-    async def _get_search_details(self, query: dict[str, Any]) -> tuple[str, int, str | None]:
-        """Determine endpoint, query string, and total count for a search."""
-        # separate sort info from filters
-        filters = {k: v for k, v in query.items() if k != "_sort"}
-        sort_info = query.get("_sort")
-
-        params_count: dict[str, Any] = {"page": 0, "size": 1}
-        query_str: str | None = None
-
-        if not filters:
-            endpoint = f"{self.base_url}/neuron"
-        else:
-            endpoint = f"{self.base_url}/neuron/select"
-            query_str = " ".join(f"{field}:{','.join(values)}" for field, values in filters.items())
-            params_count["q"] = query_str
-
-        if sort_info:
-            params_count["sort"] = f"{sort_info['field']},{sort_info['order']}"
-
-        logger.info(f"Fetching total count from {endpoint} with params: {params_count}")
-        try:
-            response = await self.client.get(endpoint, params=params_count)
-            response.raise_for_status()
-            data = response.json()
-
-            if (
-                isinstance(data, dict)
-                and "page" in data
-                and isinstance(data["page"], dict)
-                and "totalElements" in data["page"]
-            ):
-                total = int(data["page"]["totalElements"])
-                return endpoint, total, query_str
-            else:
-                keys = list(data.keys()) if isinstance(data, dict) else "Not a dict"
-                error_message = (
-                    "Unexpected API response format when fetching count. "
-                    f"Keys: {keys}. Response: {data}"
-                )
-                logger.error(error_message)
-                raise ApiError(error_message, status_code=response.status_code)
-
-        except httpx.HTTPStatusError as e:
-            # catch HTTP errors specifically to include status code
-            logger.error(f"HTTP Error fetching total count: {e.response.status_code} - {e}")
-            raise ApiError(
-                f"HTTP Error: {e.response.status_code} - {e}", status_code=e.response.status_code
-            ) from e
-        except Exception as e:
-            logger.error(f"Error fetching total count: {e!s}")
-            raise
-
     async def _fetch_page(
-        self, endpoint: str, page: int, size: int, query_str: str | None = None
-    ) -> list[dict[str, Any]]:
-        """Fetch a single page of results from a given endpoint."""
-        params: dict[str, str | int] = {"page": page, "size": size}
-        if query_str is not None:
-            params["q"] = query_str
+        self, query: dict[str, Any], page: int, size: int
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Fetch one page of search results.
 
-        response = await self.client.get(endpoint, params=params)
-        response.raise_for_status()
+        The server reads multi-field filters only from a JSON body; in the `q` parameter it
+        honors only the first field. So filters go in a POST body, and `page`, `size`, and
+        `sort` go in the URL.
+
+        Returns:
+            The page's neuron records and the server's total match count.
+        """
+        filters = {field: values for field, values in query.items() if field != "_sort"}
+        params: dict[str, Any] = {"page": page, "size": size}
+        sort_info = query.get("_sort")
+        if sort_info:
+            params["sort"] = f"{sort_info['field']},{sort_info['order']}"
+
+        if filters:
+            response = await self.client.post(
+                f"{self.base_url}/neuron/select", params=params, json=filters
+            )
+        else:
+            response = await self.client.get(f"{self.base_url}/neuron", params=params)
+
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            raise ApiError(f"HTTP Error: {e}", status_code=response.status_code) from e
         data = response.json()
-
-        return data.get("_embedded", {}).get("neuronResources", [])
+        try:
+            total = int(data["page"]["totalElements"])
+        except (KeyError, TypeError, ValueError) as e:
+            raise ApiError(
+                f"Unexpected API response format: {str(data)[:200]}",
+                status_code=response.status_code,
+            ) from e
+        return data.get("_embedded", {}).get("neuronResources", []), total
 
     async def search_neurons(
         self,
@@ -150,9 +123,8 @@ class NeuroMorphoClient:
         size = 100  # page size for fetching results
         sem = asyncio.Semaphore(self.max_concurrent)
 
-        # get endpoint, total count, and query string using the helper method
         try:
-            endpoint, total, query_str = await self._get_search_details(query)
+            _, total = await self._fetch_page(query, page=0, size=1)
         except Exception:  # noqa: BLE001 - already-logged helper errors must not abort search
             return []  # error already logged in helper
 
@@ -165,7 +137,8 @@ class NeuroMorphoClient:
 
         async def fetch_with_sem(page: int) -> list[dict[str, Any]]:
             async with sem:
-                return await self._fetch_page(endpoint, page, size, query_str)
+                neurons, _ = await self._fetch_page(query, page, size)
+                return neurons
 
         tasks = [fetch_with_sem(page) for page in range(pages)]
         results: list[list[dict[str, Any]]]

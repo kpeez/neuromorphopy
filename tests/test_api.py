@@ -1,5 +1,7 @@
+import json
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 from neuromorphopy.api import NeuroMorphoClient
@@ -25,63 +27,62 @@ def mock_session(mocker, mock_response):
     return session
 
 
+def _page(names: list[str], total: int) -> dict:
+    return {
+        "_embedded": {"neuronResources": [{"neuron_name": n} for n in names]},
+        "page": {"totalElements": total},
+    }
+
+
+def _search_handler(total: int, page_size_default: int = 100):
+    """Serve `total` fake neurons named n0..n{total-1}, paged by the request's size."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        size = int(request.url.params["size"])
+        names = [f"n{i}" for i in range(page * size, min((page + 1) * size, total))]
+        return httpx.Response(200, json=_page(names, total))
+
+    return handler
+
+
 @pytest.mark.asyncio
-async def test_get_search_details_no_filters(mock_session, mock_response):
-    mock_response.json.return_value = {"page": {"totalElements": 100}}
+async def test_search_sends_filters_as_json_post_body(mock_transport):
+    """Space-joined `q` filters made the server honor only the first field."""
+    requests = mock_transport(_search_handler(total=150))
+    query = {
+        "species": ["rat"],
+        "brain_region": ["neocortex"],
+        "_sort": {"field": "neuron_name", "order": "desc"},
+    }
 
     async with NeuroMorphoClient() as client:
-        endpoint, total, q_str = await client._get_search_details({})
+        neurons = await client.search_neurons(query, show_progress=False)
 
-    assert endpoint.endswith("/neuron")
-    assert total == 100
-    assert q_str is None
+    assert len(neurons) == 150
+    assert len(requests) >= 2
+    for request in requests:
+        assert request.method == "POST"
+        assert request.url.path == "/api/neuron/select"
+        assert "q" not in request.url.params
+        assert json.loads(request.content) == {"species": ["rat"], "brain_region": ["neocortex"]}
+        assert request.url.params["sort"] == "neuron_name,desc"
 
 
 @pytest.mark.asyncio
-async def test_get_search_details_with_filters(mock_session, mock_response):
-    mock_response.json.return_value = {"page": {"totalElements": 50}}
-    query = {"species": ["mouse"], "_sort": {"field": "brain_region", "order": "asc"}}
+async def test_search_without_filters_uses_get(mock_transport):
+    requests = mock_transport(_search_handler(total=3))
 
     async with NeuroMorphoClient() as client:
-        endpoint, _total, q_str = await client._get_search_details(query)
+        neurons = await client.search_neurons({}, show_progress=False)
 
-    assert endpoint.endswith("/neuron/select")
-    assert "species:mouse" in q_str
-    # Check that sort was passed in params, not logic here but in the call args
-    mock_session.get.assert_called()
-    call_kwargs = mock_session.get.call_args[1]
-    assert "sort" in call_kwargs["params"]
-    assert call_kwargs["params"]["sort"] == "brain_region,asc"
+    assert [n["neuron_name"] for n in neurons] == ["n0", "n1", "n2"]
+    assert {(r.method, r.url.path) for r in requests} == {("GET", "/api/neuron")}
 
 
 @pytest.mark.asyncio
-async def test_search_neurons_pagination(mock_session, mock_response):
-    # Setup mock to return different pages
-    # Total 150 neurons, page size 100 -> 2 pages
-
-    def side_effect(url, params=None):
-        resp = Mock()
-        resp.raise_for_status = Mock()
-
-        # Check if this is the count request or page request
-        # Count request uses size=1, page=0
-        if params and params.get("size") == 1:
-            resp.json = Mock(return_value={"page": {"totalElements": 150}})
-        else:
-            # Page request
-            page_num = params.get("page", 0)
-            # Return fake neurons
-            neurons = [
-                {"neuron_name": f"n{i}"} for i in range(page_num * 100, (page_num + 1) * 100)
-            ]
-            # Slice to 150 total (last page has 50)
-            if page_num == 1:
-                neurons = neurons[:50]
-
-            resp.json = Mock(return_value={"_embedded": {"neuronResources": neurons}})
-        return resp
-
-    mock_session.get.side_effect = side_effect
+async def test_search_neurons_pagination(mock_transport):
+    mock_transport(_search_handler(total=150))
 
     async with NeuroMorphoClient() as client:
         neurons = await client.search_neurons({"species": ["mouse"]}, show_progress=False)

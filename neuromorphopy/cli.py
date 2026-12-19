@@ -27,30 +27,11 @@ async def _preview_download(
 ) -> None:
     """Async preview function."""
     async with NeuroMorphoClient() as client:
-        # get endpoint, total count, and query string using the shared helper
         try:
-            endpoint, total, query_str = await client._get_search_details(query_dict)
+            sample, total = await client._fetch_page(query_dict, page=0, size=3)
         except Exception as e:
             console.print(f"[bold red]Error fetching total count during preview:[/] {e}")
             raise
-
-        params_sample: dict[str, Any] = {"page": 0, "size": 3}
-        if query_str is not None:
-            params_sample["q"] = query_str
-
-        # add sort parameter if it exists in the original query
-        sort_info = query_dict.get("_sort")
-        if isinstance(sort_info, dict) and "field" in sort_info and "order" in sort_info:
-            params_sample["sort"] = f"{sort_info['field']},{sort_info['order']}"
-
-        try:
-            response = await client.client.get(endpoint, params=params_sample)
-            response.raise_for_status()
-            data = response.json()
-            sample = data.get("_embedded", {}).get("neuronResources", [])
-        except Exception as e:  # noqa: BLE001 - sample fetch is best-effort for the preview
-            console.print(f"[bold red]Error fetching sample during preview:[/] {e}")
-            sample = []  # Set sample to empty list on error
 
         table = Table(title="Download Preview")
         table.add_column("Property", style="cyan")
