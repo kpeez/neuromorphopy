@@ -62,3 +62,11 @@ neuromorpho download query.yaml
 # Disable logging
 neuromorpho download query.yaml --no-log
 ```
+
+## TLS Certificate Verification
+
+`neuromorphopy` verifies the NeuroMorpho.org TLS certificate. If the server fails verification, `--insecure` (on `fields`, `preview`, and `download`) uses the legacy TLS settings that older versions always used: no certificate or hostname checks, and weak DH keys allowed. Use it only when verification fails.
+
+```bash
+neuromorpho download query.yaml --insecure
+```

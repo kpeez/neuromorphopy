@@ -16,7 +16,7 @@ CLI and Python library for downloading neuron morphologies from NeuroMorpho.org,
 - Treat `__all__` in `neuromorphopy/__init__.py` as the stable public API. Keep internal helpers private.
 - Log from application code through `get_logger()`, never through `logging.*`. Root-logger calls bypass `--verbose`, `--quiet`, and `--log-to-file` (guarded by `tests/test_logging.py`).
 - Keep local timezone `.astimezone()` formatting for log filenames (`neuromorphopy/utils/logging.py`) and SWC download directories (`neuromorphopy/io/swc.py`). Switching them to UTC renames existing output paths.
-- Keep TLS compatibility verified before changing `get_neuromorpho_ssl_context()` in `neuromorphopy/utils/api_utils.py`. It currently disables certificate and hostname verification and sets `DEFAULT:@SECLEVEL=1` for NeuroMorpho.org's legacy TLS server. Do not tighten it without live endpoint compatibility evidence, and prefer safer TLS handling when the server supports it.
+- Verify TLS certificates by default. NeuroMorpho.org passed default httpx certificate verification on 2026-12-18. `get_neuromorpho_ssl_context()` in `neuromorphopy/utils/api_utils.py` builds the legacy context (no certificate or hostname checks, `DEFAULT:@SECLEVEL=1`), used only on opt-in (`insecure=True`, `set_insecure_tls(True)`, or the CLI `--insecure` flag). Keep it until live evidence shows the fallback is no longer needed.
 
 ## Tests, releases, and data boundaries
 

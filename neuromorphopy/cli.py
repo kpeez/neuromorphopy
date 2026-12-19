@@ -11,7 +11,7 @@ from rich.table import Table
 
 from neuromorphopy import NeuroMorphoClient, Query, QueryFields, search_and_download
 
-from .utils import get_logger, setup_logging
+from .utils import get_logger, set_insecure_tls, setup_logging
 
 app = typer.Typer(
     help="Search and download neuron morphologies from NeuroMorpho.org",
@@ -24,9 +24,10 @@ async def _preview_download(
     query_dict: dict[str, Any],
     output_dir: Path,
     metadata_filename: str,
+    insecure: bool = False,
 ) -> None:
     """Async preview function."""
-    async with NeuroMorphoClient() as client:
+    async with NeuroMorphoClient(insecure=insecure) as client:
         try:
             sample, total = await client._fetch_page(query_dict, page=0, size=3)
         except Exception as e:
@@ -50,10 +51,12 @@ async def _preview_download(
         console.print(table)
 
 
-def preview_download(query: dict[str, Any], output_dir: Path, metadata_filename: str) -> None:
+def preview_download(
+    query: dict[str, Any], output_dir: Path, metadata_filename: str, insecure: bool = False
+) -> None:
     """Synchronous wrapper for preview."""
     try:
-        asyncio.run(_preview_download(query, output_dir, metadata_filename))
+        asyncio.run(_preview_download(query, output_dir, metadata_filename, insecure))
     except Exception as err:
         console.print(f"[bold red]Error during preview:[/] {err}")
         raise typer.Exit(code=1) from err
@@ -65,8 +68,14 @@ def fields(
         None,
         help="Show valid values for a specific field",
     ),
+    insecure: bool = typer.Option(
+        False,
+        "--insecure",
+        help="Skip TLS certificate checks (legacy NeuroMorpho.org server settings)",
+    ),
 ) -> None:
     """Explore available query fields and their values."""
+    set_insecure_tls(insecure)
     try:
         if field:
             values = QueryFields.get_values(field)
@@ -121,16 +130,22 @@ def preview(
         "-q",
         help="Suppress validation output except errors",
     ),
+    insecure: bool = typer.Option(
+        False,
+        "--insecure",
+        help="Skip TLS certificate checks (legacy NeuroMorpho.org server settings)",
+    ),
 ) -> None:
     """Validate a query file and preview the download without downloading."""
     output_dir = output_dir if output_dir is not None else Path.cwd() / "neurons"
+    set_insecure_tls(insecure)
 
     try:
         if not quiet:
             console.print("[cyan]Validating query...[/cyan]")
         validate(query_file, quiet=not verbose)
         query = Query.from_file(query_file)
-        preview_download(query, output_dir, metadata_filename)
+        preview_download(query, output_dir, metadata_filename, insecure=insecure)
 
     except Exception as err:
         if not isinstance(err, typer.Exit):
@@ -191,10 +206,16 @@ def download(
         "-g",
         help="Organize downloads by fields (comma-separated)",
     ),
+    insecure: bool = typer.Option(
+        False,
+        "--insecure",
+        help="Skip TLS certificate checks (legacy NeuroMorpho.org server settings)",
+    ),
 ) -> None:
     """Search NeuroMorpho.org and download matching neurons based on a query file."""
     output_dir = output_dir if output_dir is not None else Path.cwd() / "neurons"
     logger = get_logger()
+    set_insecure_tls(insecure)
 
     try:
         if not quiet:
@@ -218,6 +239,7 @@ def download(
             metadata_filename=metadata_filename,
             max_concurrent=concurrent,
             group_by=group_by,
+            insecure=insecure,
         )
 
     except typer.Exit:

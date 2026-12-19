@@ -1,22 +1,11 @@
-"""Utility functions for NeuroMorpho API.
+"""Utility functions for the NeuroMorpho.org API.
 
-This module handles API communication with NeuroMorpho.org, including special SSL handling
-required due to their server configuration.
-
-SSL Configuration:
-    The NeuroMorpho.org server uses older SSL settings that require specific handling:
-    1. Weak DH keys that modern Python rejects by default
-    2. Self-signed certificates in the certificate chain
-    3. Multiple layers of SSL verification that need to be disabled
-
-    To handle this, we:
-        - Use a custom SSLContext with weaker security settings
-        - Disable certificate verification
-        - Configure ciphers to accept weaker DH keys
-
-Note:
-    While disabling SSL verification is generally not recommended, it's necessary
-    for accessing the NeuroMorpho data API.
+TLS:
+    Requests verify the server certificate by default. NeuroMorpho.org passed default
+    certificate verification on 2026-12-18. Earlier, its server needed a legacy context with
+    no certificate or hostname checks and weak DH keys (`DEFAULT:@SECLEVEL=1`). That context
+    stays available as an opt-in fallback: `NeuroMorphoClient(insecure=True)`,
+    `set_insecure_tls(True)` for the synchronous field lookups, or the CLI `--insecure` flag.
 """
 
 import ssl
@@ -40,10 +29,24 @@ def get_neuromorpho_ssl_context() -> ssl.SSLContext:
     return context
 
 
+_insecure_tls = False
+
+
+def set_insecure_tls(enabled: bool) -> None:
+    """Turn the legacy TLS context with no certificate checks on or off for field lookups."""
+    global _insecure_tls
+    _insecure_tls = enabled
+
+
+def tls_verify(insecure: bool) -> ssl.SSLContext | bool:
+    """Return the httpx `verify` value: default verification, or the legacy context."""
+    return get_neuromorpho_ssl_context() if insecure else True
+
+
 def request_url_get(url: str, **kwargs: Any) -> httpx.Response:
     """Send a GET request with a short-lived client, for the synchronous field lookups."""
     with httpx.Client(
-        verify=get_neuromorpho_ssl_context(), timeout=60.0, follow_redirects=True
+        verify=tls_verify(_insecure_tls), timeout=60.0, follow_redirects=True
     ) as client:
         response = client.get(url, **kwargs)
     _check_response_validity(response)

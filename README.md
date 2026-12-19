@@ -16,7 +16,7 @@
 - **Flexible Querying:** Search using simple YAML or JSON configuration files.
 - **Metadata Management:** Automatically cleans and saves neuron metadata to CSV.
 - **Smart Validation:** Validates search queries against the API schema before execution.
-- **Robust:** Handles legacy SSL requirements of the NeuroMorpho API automatically.
+- **Robust:** Retries failed requests, verifies each SWC file, and resumes an interrupted download.
 
 ## Installation
 
