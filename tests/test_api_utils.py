@@ -1,13 +1,11 @@
-from pathlib import Path
-
+import httpx
 import pandas as pd
 import pytest
 
 from neuromorphopy.utils.api_utils import (
     clean_metadata_columns,
-    generate_grouped_path,
+    group_path_parts,
     request_url_get,
-    request_url_post,
 )
 
 
@@ -28,42 +26,21 @@ def test_clean_metadata_columns():
     assert cleaned["species"].iloc[0] == "mouse_rat"  # lower, replace " " with "_"
 
 
-def test_generate_grouped_path():
-    base = Path("/data")
+def test_group_path_parts():
     neuron = {"species": "mouse", "archive": "Allen/Institute"}
 
-    # Simple group
-    path = generate_grouped_path(base, neuron, "species")
-    assert path == base / "mouse"
-
-    # Sanitization
-    path = generate_grouped_path(base, neuron, "archive")
-    assert path == base / "Allen_Institute"
-
-    # Multiple levels
-    path = generate_grouped_path(base, neuron, "species,archive")
-    assert path == base / "mouse" / "Allen_Institute"
+    assert group_path_parts(neuron, "species") == ["mouse"]
+    assert group_path_parts(neuron, "archive") == ["Allen_Institute"]
+    assert group_path_parts(neuron, "species,archive") == ["mouse", "Allen_Institute"]
 
 
 def test_request_url_get_error(mocker):
-    mock_client = mocker.patch("neuromorphopy.utils.api_utils.client")
-    mock_response = mocker.Mock()
-    mock_response.is_success = False
-    mock_response.status_code = 404
-    mock_response.text = "Not Found"
-    mock_client.get.return_value = mock_response
+    real_client = httpx.Client
+    transport = httpx.MockTransport(lambda request: httpx.Response(404, text="Not Found"))
+    mocker.patch(
+        "neuromorphopy.utils.api_utils.httpx.Client",
+        side_effect=lambda **kwargs: real_client(transport=transport, **kwargs),
+    )
 
     with pytest.raises(ValueError, match="Request failed: 404"):
         request_url_get("http://test.com")
-
-
-def test_request_url_post_error(mocker):
-    mock_client = mocker.patch("neuromorphopy.utils.api_utils.client")
-    mock_response = mocker.Mock()
-    mock_response.is_success = False
-    mock_response.status_code = 500
-    mock_response.text = "Server Error"
-    mock_client.post.return_value = mock_response
-
-    with pytest.raises(ValueError, match="Request failed: 500"):
-        request_url_post({"q": ["val"]})

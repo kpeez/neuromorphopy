@@ -1,5 +1,8 @@
 import asyncio
+import hashlib
 import random
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
@@ -9,13 +12,20 @@ import pandas as pd
 from tqdm.asyncio import tqdm
 
 from .exceptions import ApiError
-from .io.swc import get_swc_url
+from .io.download import (
+    MANIFEST_FILENAME,
+    DownloadManifest,
+    check_swc,
+    safe_path,
+    swc_url,
+    write_atomic,
+)
 from .utils import (
     NEUROMORPHO_API,
     clean_metadata_columns,
-    generate_grouped_path,
     get_logger,
     get_neuromorpho_ssl_context,
+    group_path_parts,
 )
 
 logger = get_logger()
@@ -24,6 +34,16 @@ PAGE_SIZE = 500  # the server's maximum page size for neuron records
 MAX_ATTEMPTS = 6
 RETRY_BASE_DELAY = 1.0  # seconds; attempt n waits a random 0 to base * 2**n, at most the cap
 RETRY_MAX_DELAY = 60.0
+
+
+@dataclass(frozen=True)
+class DownloadSummary:
+    """Outcome of a download run. `failed` neurons are tried again on the next run."""
+
+    written: int
+    skipped: int
+    failed: int
+    manifest_path: Path
 
 
 class NeuroMorphoClient:
@@ -205,12 +225,54 @@ class NeuroMorphoClient:
 
         return neurons
 
-    @staticmethod
-    async def get_swc_url(neuron_name: str) -> str:
-        """Get the SWC file URL for a neuron."""
-        # run the synchronous function in a thread pool to avoid blocking the event loop
-        loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(None, get_swc_url, neuron_name)
+    async def _fetch_swc(self, row: dict[str, Any], path: Path) -> None:
+        """Download one neuron's SWC file to `path` and record the outcome in its manifest row.
+
+        Retries timeouts, connection errors, HTTP 429 and 5xx, and HTTP 200 bodies that are not
+        SWC text. Records HTTP 404 and other client errors without a retry. Other errors raise,
+        and the row keeps the attempts made until then.
+        """
+        name = row["neuron_name"]
+        if not row["archive"]:
+            row["error"] = "no archive in the neuron metadata, so the file URL is unknown"
+            return
+        url = row["url"] = swc_url(row["archive"], name)
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            row["attempts"] = attempt
+            row["utc_fetched"] = datetime.now(UTC).isoformat(timespec="seconds")
+            row["http_status"] = None
+            try:
+                response = await self.client.get(url)
+            except httpx.TransportError as e:
+                row["error"] = f"{type(e).__name__}: {e}"
+            else:
+                row["http_status"] = response.status_code
+                body = response.content
+                if response.status_code == 200:
+                    is_swc, data_lines, bad_lines = check_swc(body)
+                    if is_swc:
+                        write_atomic(path, body)
+                        row.update(
+                            error=None,
+                            bytes=len(body),
+                            swc_data_lines=data_lines,
+                            swc_bad_lines=bad_lines,
+                            sha256=hashlib.sha256(body).hexdigest(),
+                            ok=True,
+                        )
+                        return
+                    row["error"] = "HTTP 200 but the body is not SWC text (no SWC data line)"
+                elif response.status_code == 429 or response.status_code >= 500:
+                    row["error"] = f"HTTP {response.status_code}"
+                else:
+                    row["error"] = f"HTTP {response.status_code}"
+                    return
+            if attempt < MAX_ATTEMPTS:
+                delay = random.uniform(0, min(RETRY_MAX_DELAY, RETRY_BASE_DELAY * 2**attempt))
+                logger.warning(
+                    f"{name}: attempt {attempt} failed ({row['error']}); retry in {delay:.1f}s"
+                )
+                await asyncio.sleep(delay)
 
     async def download_neurons(
         self,
@@ -219,8 +281,14 @@ class NeuroMorphoClient:
         max_concurrent: int | None = None,
         show_progress: bool = True,
         group_by: str | None = None,
-    ) -> None:
-        """Download SWC files for multiple neurons.
+    ) -> DownloadSummary:
+        """Download the standardized SWC file of each neuron.
+
+        Each neuron needs `neuron_name` and `archive`, as `search_neurons` returns them. Files go
+        to `output_dir/downloads/<neuron_name>.swc` with the server's exact bytes. Each outcome
+        goes to `output_dir/download_manifest.csv`. A later run skips a neuron only when its
+        manifest row is a success and the file on disk still has the recorded sha256; it tries
+        every other neuron again.
 
         Args:
             neurons: List of neuron dictionaries from search_neurons
@@ -228,46 +296,60 @@ class NeuroMorphoClient:
             max_concurrent: Override default concurrent downloads
             show_progress: Whether to show progress bar
             group_by: Optional comma-separated list of fields to group downloads by
+
+        Returns:
+            The counts of files written, skipped as already verified, and failed.
         """
         output_dir = Path(output_dir)
         downloads_dir = output_dir / "downloads"
         downloads_dir.mkdir(parents=True, exist_ok=True)
-
+        manifest = DownloadManifest(output_dir / MANIFEST_FILENAME)
         download_semaphore = asyncio.Semaphore(max_concurrent or self.max_concurrent)
+        counts = {"written": 0, "skipped": 0, "failed": 0}
 
         async def download_one(neuron: dict[str, Any]) -> None:
-            async with download_semaphore:
-                name = neuron["neuron_name"]
-
-                # generate target path based on grouping
-                if group_by:
-                    target_dir = generate_grouped_path(downloads_dir, neuron, group_by)
-                    target_dir.mkdir(parents=True, exist_ok=True)
-                    output_path = target_dir / f"{name}.swc"
-                else:
-                    output_path = downloads_dir / f"{name}.swc"
-
-                # skip if already downloaded
-                if output_path.exists():
-                    logger.debug(f"Skipping {name}: already downloaded")
-                    return
-
+            name = neuron["neuron_name"]
+            row: dict[str, Any] = {
+                "neuron_id": neuron.get("neuron_id"),
+                "neuron_name": name,
+                "archive": neuron.get("archive"),
+                "attempts": 0,
+                "ok": False,
+            }
+            try:
+                groups = group_path_parts(neuron, group_by) if group_by else []
+                path = safe_path(downloads_dir, *groups, f"{name}.swc")
+            except ValueError as e:
+                row["error"] = f"not written: {e}"
+            else:
+                row["path"] = path.relative_to(output_dir).as_posix()
+                # One neuron's error (a bad body, a full disk) must not end the run and lose the
+                # other rows. Exception excludes KeyboardInterrupt and CancelledError.
                 try:
-                    # use the shared session from the client
-                    url = await self.get_swc_url(name)
-                    response = await self.client.get(url)
-                    response.raise_for_status()
-                    content = response.text
-                    output_path.write_text(content)
-                    logger.info(f"Downloaded {name} to {output_path}")
-                except Exception as e:  # noqa: BLE001 - per-neuron download must not abort batch
-                    logger.error(f"Error downloading {name}: {e}")
+                    if manifest.is_verified(name, path, row["path"]):
+                        counts["skipped"] += 1
+                        return
+                    async with download_semaphore:
+                        await self._fetch_swc(row, path)
+                except Exception as e:  # noqa: BLE001
+                    row.update(ok=False, error=f"{type(e).__name__}: {e}")
+            manifest.append(row)
+            if row["ok"]:
+                counts["written"] += 1
+                logger.debug(f"Downloaded {name} to {row['path']}")
+            else:
+                counts["failed"] += 1
+                logger.error(f"Failed to download {name}: {row['error']}")
 
         tasks = [download_one(n) for n in neurons]
-        if show_progress:
-            await tqdm.gather(*tasks, desc="Downloading neurons")
-        else:
-            await asyncio.gather(*tasks)
+        try:
+            if show_progress:
+                await tqdm.gather(*tasks, desc="Downloading neurons")
+            else:
+                await asyncio.gather(*tasks)
+        finally:
+            manifest.save()
+        return DownloadSummary(**counts, manifest_path=manifest.path)
 
 
 def search_and_download(
@@ -276,8 +358,8 @@ def search_and_download(
     metadata_filename: str = "neuron_metadata.csv",
     max_concurrent: int = 20,
     group_by: str | None = None,
-) -> int:
-    """Convenience function for synchronous usage.
+) -> DownloadSummary:
+    """Search for neurons, save their metadata, and download their SWC files.
 
     Args:
         query: Search query parameters
@@ -285,30 +367,25 @@ def search_and_download(
         metadata_filename: Name of the metadata file
         max_concurrent: Maximum concurrent operations
         group_by: Optional comma-separated list of fields to group downloads by
-    """
 
-    async def _run() -> int:
+    Returns:
+        The counts of files written, skipped as already verified, and failed.
+    """
+    output_dir = Path(output_dir)
+
+    async def _run() -> DownloadSummary:
         async with NeuroMorphoClient(max_concurrent=max_concurrent) as client:
-            # search and save metadata to base directory
             neurons = await client.search_neurons(
                 query=query, output_dir=output_dir, metadata_filename=metadata_filename
             )
-
-            # if group_by is specified, modify the output directory structure
-            if group_by:
-                downloads_dir = output_dir / "downloads"
-                for neuron in neurons:
-                    target_dir = generate_grouped_path(downloads_dir, neuron, group_by)
-                    target_dir.mkdir(parents=True, exist_ok=True)
-
-            await client.download_neurons(
+            return await client.download_neurons(
                 neurons, output_dir, max_concurrent=max_concurrent, group_by=group_by
             )
 
-            return len(neurons)
-
-    # capture the count returned by _run
-    count = asyncio.run(_run())
-    print(f"Downloaded {count} neurons to {output_dir}/downloads")
-
-    return count
+    summary = asyncio.run(_run())
+    print(
+        f"Wrote {summary.written} files to {output_dir / 'downloads'}, skipped "
+        f"{summary.skipped} already verified, failed {summary.failed}. "
+        f"Manifest: {summary.manifest_path}"
+    )
+    return summary

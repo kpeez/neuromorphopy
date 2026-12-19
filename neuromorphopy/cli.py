@@ -212,18 +212,25 @@ def download(
         logger.debug(f"Loaded query from {query_file}")
 
         logger.info("Starting download...")
-        search_and_download(
+        summary = search_and_download(
             query=query,
             output_dir=output_dir,
             metadata_filename=metadata_filename,
             max_concurrent=concurrent,
             group_by=group_by,
         )
-        logger.info("Download complete!")
 
     except Exception as err:
         logger.error(f"Error: {err}")
         raise typer.Exit(code=1) from err
+
+    if summary.failed:
+        logger.error(
+            f"{summary.failed} downloads failed (see {summary.manifest_path}). "
+            "Run the same command again to retry them."
+        )
+        raise typer.Exit(code=1)
+    logger.info("Download complete!")
 
 
 def _validate_file_format(query_file: Path, table: Table) -> dict:

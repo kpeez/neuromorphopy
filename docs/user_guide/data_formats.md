@@ -1,6 +1,6 @@
 # Data Formats
 
-`neuromorphopy` works with two primary data formats:
+`neuromorphopy` writes three kinds of files: SWC files, a metadata CSV, and a download manifest CSV.
 
 ## SWC Files
 
@@ -38,6 +38,8 @@ Example:
 4 2 -11.2377 -7.2236  3.0600  0.5550  3
 ```
 
+Each downloaded file holds the exact bytes of the standardized (CNG) SWC file on NeuroMorpho.org, from `https://neuromorpho.org/dableFiles/<archive>/CNG version/<neuron_name>.CNG.swc`. `neuromorphopy` saves it as `downloads/<neuron_name>.swc`.
+
 ## Metadata CSV
 
 When downloading neurons, neuromorphopy automatically saves metadata in CSV format. This includes:
@@ -50,3 +52,11 @@ When downloading neurons, neuromorphopy automatically saves metadata in CSV form
 - reconstruction_software: Tool used for reconstruction
 
 The metadata fields match the query fields available through the NeuroMorpho API.
+
+## Download Manifest
+
+`download_manifest.csv`, in the output directory, has one row for each neuron with the outcome of its latest download attempt: the URL, HTTP status, attempt count, error, byte count, SWC line counts, sha256, and `ok`.
+
+A later `download` run with the same output directory skips a neuron only when its row has `ok` equal to `True` and its file still has the recorded sha256. The run tries every other neuron again, including neurons that failed with HTTP 404. A file from an older `neuromorphopy` version has no manifest row, so the next run downloads it again.
+
+`neuromorpho download` exits with code 1 when any download fails.
