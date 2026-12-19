@@ -48,7 +48,8 @@ def check_swc(body: bytes) -> tuple[bool, int, int]:
 
     Returns:
         Whether the body looks like SWC, its count of data lines, and the count of data lines
-        that do not start with 7 numbers. HTML and empty bodies are not SWC.
+        that do not start with 7 numbers. A body is SWC only if it is not HTML and at least one
+        data line starts with 7 numbers.
     """
     head = body[:512].lstrip().lower()
     if not body.strip() or head.startswith(_HTML_STARTS) or b"<html" in head:
@@ -62,7 +63,7 @@ def check_swc(body: bytes) -> tuple[bool, int, int]:
         fields = line.split()
         if len(fields) < 7 or not all(_NUMBER.match(field) for field in fields[:7]):
             bad_lines += 1
-    return data_lines > 0, data_lines, bad_lines
+    return data_lines > bad_lines, data_lines, bad_lines
 
 
 def safe_path(base_dir: Path, *parts: str) -> Path:

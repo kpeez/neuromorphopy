@@ -267,7 +267,7 @@ class NeuroMorphoClient:
                             ok=True,
                         )
                         return row
-                    row["error"] = "HTTP 200 but the body is not SWC text (HTML or empty)"
+                    row["error"] = "HTTP 200 but the body is not SWC text (no SWC data line)"
                 elif response.status_code == 429 or response.status_code >= 500:
                     row["error"] = f"HTTP {response.status_code}"
                 else:

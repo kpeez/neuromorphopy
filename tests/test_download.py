@@ -41,6 +41,12 @@ def test_check_swc_rejects_html_and_empty_bodies():
     assert check_swc(b"# only comments\n")[0] is False
 
 
+def test_check_swc_rejects_a_body_with_no_swc_data_line():
+    """A plain-text error page passed as SWC, because any non-comment line counted."""
+    assert check_swc(b"Service Temporarily Unavailable\n") == (False, 1, 1)
+    assert check_swc(b"1 1 0 0 0 1\n")[0] is False  # 6 fields, not 7
+
+
 @pytest.mark.asyncio
 async def test_download_writes_server_bytes_from_the_direct_url(mock_transport, tmp_path):
     requests = mock_transport(lambda request: httpx.Response(200, content=SWC_BYTES))
