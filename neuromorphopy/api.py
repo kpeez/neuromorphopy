@@ -123,10 +123,7 @@ class NeuroMorphoClient:
         size = 100  # page size for fetching results
         sem = asyncio.Semaphore(self.max_concurrent)
 
-        try:
-            _, total = await self._fetch_page(query, page=0, size=1)
-        except Exception:  # noqa: BLE001 - already-logged helper errors must not abort search
-            return []  # error already logged in helper
+        _, total = await self._fetch_page(query, page=0, size=1)
 
         if total == 0:
             print("No neurons found matching the criteria.")

@@ -66,3 +66,16 @@ def test_preview_sends_two_field_query_as_post_body(tmp_path, mock_transport):
     assert [(r.method, r.url.path) for r in requests] == [("POST", "/api/neuron/select")]
     assert json.loads(requests[0].content) == {"species": ["rat"], "brain_region": ["neocortex"]}
     assert requests[0].url.params["sort"] == "species,desc"
+
+
+def test_download_exits_nonzero_when_count_request_fails(tmp_path, mock_transport):
+    query_file = tmp_path / "query.yaml"
+    query_file.write_text(yaml.safe_dump({"filters": {"species": ["mouse"]}}))
+    mock_transport(lambda request: httpx.Response(503, text="Service Unavailable"))
+
+    result = runner.invoke(
+        app, ["download", str(query_file), "-o", str(tmp_path / "out"), "--no-log"]
+    )
+
+    assert result.exit_code == 1
+    assert "Downloaded 0" not in result.output

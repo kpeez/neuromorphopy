@@ -4,7 +4,8 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
-from neuromorphopy.api import NeuroMorphoClient
+from neuromorphopy.api import NeuroMorphoClient, search_and_download
+from neuromorphopy.exceptions import ApiError
 
 
 @pytest.fixture
@@ -112,3 +113,11 @@ async def test_download_neurons_logic(mock_session, mocker, tmp_path):
     assert (downloads / "n1.swc").exists()
     assert (downloads / "n2.swc").exists()
     assert (downloads / "n1.swc").read_text() == "SWC CONTENT"
+
+
+def test_search_and_download_raises_when_count_request_fails(mock_transport, tmp_path):
+    """A failed count request returned [], so the CLI reported 'Downloaded 0' and exited 0."""
+    mock_transport(lambda request: httpx.Response(503, text="Service Unavailable"))
+
+    with pytest.raises(ApiError):
+        search_and_download({"species": ["mouse"]}, tmp_path)
