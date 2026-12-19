@@ -120,8 +120,8 @@ neuromorpho download query.yaml -o ./my_data
 # Change metadata filename
 neuromorpho download query.yaml -m neuron_info.csv
 
-# Download fewer neurons concurrently (default 20)
-neuromorpho download query.yaml -c 5
+# Send fewer concurrent requests (default 4, at most 16)
+neuromorpho download query.yaml -c 2
 
 # Group downloads by species and brain region
 neuromorpho download query.yaml -g species,brain_region

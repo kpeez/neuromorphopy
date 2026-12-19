@@ -9,6 +9,7 @@ TLS:
 """
 
 import ssl
+from importlib.metadata import version
 from typing import Any
 
 import httpx
@@ -16,6 +17,7 @@ import pandas as pd
 
 NEUROMORPHO = "https://neuromorpho.org"
 NEUROMORPHO_API = "https://neuromorpho.org/api"
+USER_AGENT = f"neuromorphopy/{version('neuromorphopy')}"
 NEURON_INFO = f"{NEUROMORPHO}/neuron_info.jsp?neuron_name="
 
 
@@ -46,7 +48,10 @@ def tls_verify(insecure: bool) -> ssl.SSLContext | bool:
 def request_url_get(url: str, **kwargs: Any) -> httpx.Response:
     """Send a GET request with a short-lived client, for the synchronous field lookups."""
     with httpx.Client(
-        verify=tls_verify(_insecure_tls), timeout=60.0, follow_redirects=True
+        verify=tls_verify(_insecure_tls),
+        headers={"User-Agent": USER_AGENT},
+        timeout=60.0,
+        follow_redirects=True,
     ) as client:
         response = client.get(url, **kwargs)
     _check_response_validity(response)

@@ -5,8 +5,8 @@
 Control parallel downloads using the `-c` or `--concurrent` option with the `download` command:
 
 ```bash
-neuromorpho download query.yaml -c 30  # Increase concurrent downloads
-neuromorpho download query.yaml -c 5   # Reduce for slower connections
+neuromorpho download query.yaml -c 8  # More concurrent requests (default 4, at most 16)
+neuromorpho download query.yaml -c 2  # Fewer, for slower connections
 ```
 
 ## Custom Output Structure

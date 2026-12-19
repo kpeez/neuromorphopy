@@ -10,6 +10,7 @@ from rich.console import Console
 from rich.table import Table
 
 from neuromorphopy import NeuroMorphoClient, Query, QueryFields, search_and_download
+from neuromorphopy.api import DEFAULT_MAX_CONCURRENT
 
 from .utils import get_logger, set_insecure_tls, setup_logging
 
@@ -176,12 +177,12 @@ def download(
         help="Name for the metadata CSV file",
     ),
     concurrent: int = typer.Option(
-        20,
+        DEFAULT_MAX_CONCURRENT,
         "--concurrent",
         "-c",
-        help="Maximum concurrent downloads",
+        help="Maximum concurrent requests to NeuroMorpho.org",
         min=1,
-        max=50,
+        max=16,
     ),
     verbose: bool = typer.Option(
         False,

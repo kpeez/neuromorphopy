@@ -22,6 +22,7 @@ from .io.download import (
 )
 from .utils import (
     NEUROMORPHO_API,
+    USER_AGENT,
     clean_metadata_columns,
     get_logger,
     group_path_parts,
@@ -29,6 +30,10 @@ from .utils import (
 )
 
 logger = get_logger()
+
+# NeuroMorpho.org is one shared academic server. 4 concurrent requests is the rate of the
+# 2026-12-18 audit pull, which ran without errors; the CLI allows at most 16.
+DEFAULT_MAX_CONCURRENT = 4
 
 PAGE_SIZE = 500  # the server's maximum page size for neuron records
 MAX_ATTEMPTS = 6
@@ -49,7 +54,7 @@ class DownloadSummary:
 class NeuroMorphoClient:
     def __init__(
         self,
-        max_concurrent: int = 20,
+        max_concurrent: int = DEFAULT_MAX_CONCURRENT,
         max_connections: int = 100,
         insecure: bool = False,
     ):
@@ -77,6 +82,7 @@ class NeuroMorphoClient:
         self.session = httpx.AsyncClient(
             limits=self.limits,
             verify=self.verify,
+            headers={"User-Agent": USER_AGENT},
             timeout=60.0,
             follow_redirects=True,
         )
@@ -367,7 +373,7 @@ def search_and_download(
     query: dict[str, Any],
     output_dir: Path,
     metadata_filename: str = "neuron_metadata.csv",
-    max_concurrent: int = 20,
+    max_concurrent: int = DEFAULT_MAX_CONCURRENT,
     group_by: str | None = None,
     insecure: bool = False,
 ) -> DownloadSummary:

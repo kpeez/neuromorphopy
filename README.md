@@ -98,8 +98,8 @@ Download the SWC morphology files and metadata.
 # Download to default ./neurons directory
 neuromorpho download query.yaml
 
-# Download to a specific directory with higher concurrency
-neuromorpho download query.yaml --output-dir ./data --concurrent 50
+# Download to a specific directory with 8 concurrent requests (default 4, at most 16)
+neuromorpho download query.yaml --output-dir ./data --concurrent 8
 
 # Group downloaded files by species and brain region
 neuromorpho download query.yaml --group-by species,brain_region
