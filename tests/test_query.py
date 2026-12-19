@@ -5,7 +5,7 @@ import typer
 import yaml
 
 from neuromorphopy.cli import validate
-from neuromorphopy.query import Query
+from neuromorphopy.query import Query, QueryFields
 
 
 def test_query_from_yaml_file(tmp_path, sample_query_dict):
@@ -103,3 +103,29 @@ def test_validate_rejects_unknown_field(tmp_path):
 
     with pytest.raises(typer.Exit):
         validate(query_file, quiet=True)
+
+
+def test_get_values_reads_every_page(mock_api_fields, mocker):
+    """brain_region has 1,261 values, more than one page; values past page 0 were rejected."""
+    pages = [["neocortex", "hippocampus"], ["thalamus"]]
+
+    def side_effect(url, params=None, **kwargs):
+        response = mocker.Mock()
+        if url.endswith("/neuron/fields"):
+            response.json.return_value = {"Neuron Fields": ["brain_region"]}
+        else:
+            page = (params or {}).get("page", 0)
+            response.json.return_value = {
+                "fields": pages[page],
+                "page": {"totalPages": 2, "totalElements": 3, "number": page},
+            }
+        return response
+
+    mock_api_fields.side_effect = side_effect
+    QueryFields.get_fields.cache_clear()
+    QueryFields.get_values.cache_clear()
+    try:
+        assert QueryFields.get_values("brain_region") == {"neocortex", "hippocampus", "thalamus"}
+    finally:
+        QueryFields.get_fields.cache_clear()
+        QueryFields.get_values.cache_clear()

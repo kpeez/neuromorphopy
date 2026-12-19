@@ -40,7 +40,11 @@ def mock_api_fields(mocker):
                 "brain_region": ["neocortex", "hippocampus"],
                 "cell_type": ["pyramidal"],
             }
-            mock_response.json.return_value = {"fields": values.get(field, [])}
+            field_values = values.get(field, [])
+            mock_response.json.return_value = {
+                "fields": field_values,
+                "page": {"totalPages": 1, "totalElements": len(field_values), "number": 0},
+            }
         return mock_response
 
     mock_get.side_effect = side_effect
