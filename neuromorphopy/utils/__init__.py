@@ -9,7 +9,6 @@ from .api_utils import (
     get_neuromorpho_ssl_context,
     group_path_parts,
     request_url_get,
-    set_insecure_tls,
     tls_verify,
 )
 from .logging import get_logger, setup_logging

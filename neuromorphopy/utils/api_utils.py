@@ -4,8 +4,10 @@ TLS:
     Requests verify the server certificate by default. NeuroMorpho.org passed default
     certificate verification on 2026-12-18. Earlier, its server needed a legacy context with
     no certificate or hostname checks and weak DH keys (`DEFAULT:@SECLEVEL=1`). That context
-    stays available as an opt-in fallback: `NeuroMorphoClient(insecure=True)`,
-    `set_insecure_tls(True)` for the synchronous field lookups, or the CLI `--insecure` flag.
+    stays available as an opt-in fallback. Every request path takes `insecure` explicitly:
+    `NeuroMorphoClient(insecure=True)`, `search_and_download(..., insecure=True)`,
+    `Query.from_file(..., insecure=True)`, `QueryFields.get_values(..., insecure=True)`, and the
+    CLI `--insecure` flag. No setting outlives the call that receives it.
 """
 
 import re
@@ -32,24 +34,21 @@ def get_neuromorpho_ssl_context() -> ssl.SSLContext:
     return context
 
 
-_insecure_tls = False
-
-
-def set_insecure_tls(enabled: bool) -> None:
-    """Turn the legacy TLS context with no certificate checks on or off for field lookups."""
-    global _insecure_tls
-    _insecure_tls = enabled
-
-
 def tls_verify(insecure: bool) -> ssl.SSLContext | bool:
     """Return the httpx `verify` value: default verification, or the legacy context."""
     return get_neuromorpho_ssl_context() if insecure else True
 
 
-def request_url_get(url: str, **kwargs: Any) -> httpx.Response:
-    """Send a GET request with a short-lived client, for the synchronous field lookups."""
+def request_url_get(url: str, *, insecure: bool = False, **kwargs: Any) -> httpx.Response:
+    """Send a GET request with a short-lived client, for the synchronous field lookups.
+
+    Args:
+        url: The URL to get
+        insecure: Use the legacy TLS context, which skips certificate and hostname checks
+        **kwargs: Passed to `httpx.Client.get`
+    """
     with httpx.Client(
-        verify=tls_verify(_insecure_tls),
+        verify=tls_verify(insecure),
         headers={"User-Agent": USER_AGENT},
         timeout=60.0,
         follow_redirects=True,

@@ -4,10 +4,10 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from neuromorphopy import DownloadSummary
+from neuromorphopy import DownloadSummary, Query, QueryFields
 from neuromorphopy.api import NeuroMorphoClient
 from neuromorphopy.cli import app
-from neuromorphopy.utils import api_utils, request_url_get
+from neuromorphopy.utils import request_url_get
 
 
 def _captured_verify(mocker, target: str, client_class):
@@ -45,20 +45,17 @@ async def test_client_insecure_uses_the_legacy_context(mocker):
     assert captured["verify"].verify_mode == ssl.CERT_NONE
 
 
-def test_field_lookups_verify_certificates_unless_insecure(mocker, monkeypatch):
-    monkeypatch.setattr(api_utils, "_insecure_tls", False)
+def test_field_lookups_verify_certificates_unless_insecure(mocker):
     captured = _captured_verify(mocker, "neuromorphopy.utils.api_utils.httpx.Client", httpx.Client)
 
     request_url_get("https://neuromorpho.org/api/neuron/fields")
     assert captured["verify"] is True
 
-    api_utils.set_insecure_tls(True)
-    request_url_get("https://neuromorpho.org/api/neuron/fields")
+    request_url_get("https://neuromorpho.org/api/neuron/fields", insecure=True)
     assert captured["verify"].verify_mode == ssl.CERT_NONE
 
 
-def test_cli_insecure_flag_reaches_the_client_and_field_lookups(tmp_path, mocker, monkeypatch):
-    monkeypatch.setattr(api_utils, "_insecure_tls", False)
+def test_cli_download_insecure_reaches_search_and_download(tmp_path, mocker):
     query_file = tmp_path / "query.yaml"
     query_file.write_text("filters:\n  species: [mouse]\n")
     summary = DownloadSummary(written=0, skipped=0, failed=0, manifest_path=tmp_path / "m.csv")
@@ -70,4 +67,108 @@ def test_cli_insecure_flag_reaches_the_client_and_field_lookups(tmp_path, mocker
 
     assert result.exit_code == 0, result.output
     assert search.call_args.kwargs["insecure"] is True
-    assert api_utils._insecure_tls is True
+
+
+@pytest.fixture
+def tls_log(mocker):
+    """Serve the field lookups and searches locally, and log each client's `verify` value.
+
+    Returns a dict with the `verify` values of the sync clients (field lookups) and the async
+    clients (searches and downloads), in creation order.
+    """
+    log: dict[str, list] = {"sync": [], "async": []}
+    fields = {"species": ["mouse", "rat"], "brain_region": ["neocortex"]}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/neuron/fields":
+            return httpx.Response(200, json={"Neuron Fields": list(fields)})
+        if path.startswith("/api/neuron/fields/"):
+            values = fields[path.rsplit("/", 1)[-1]]
+            page = {"totalPages": 1, "totalElements": len(values), "number": 0}
+            return httpx.Response(200, json={"fields": values, "page": page})
+        if path.startswith("/dableFiles/"):
+            return httpx.Response(200, content=b"1 1 0 0 0 1 -1\n")
+        neurons = [{"neuron_id": 1, "neuron_name": "n1", "archive": "X"}]
+        return httpx.Response(
+            200, json={"_embedded": {"neuronResources": neurons}, "page": {"totalElements": 1}}
+        )
+
+    def factory(kind, real):
+        def make(**kwargs):
+            log[kind].append(kwargs["verify"])
+            return real(**{**kwargs, "transport": httpx.MockTransport(handler)})
+
+        return make
+
+    mocker.patch("neuromorphopy.query.request_url_get", request_url_get)  # undo the conftest mock
+    mocker.patch(
+        "neuromorphopy.utils.api_utils.httpx.Client", side_effect=factory("sync", httpx.Client)
+    )
+    mocker.patch(
+        "neuromorphopy.api.httpx.AsyncClient", side_effect=factory("async", httpx.AsyncClient)
+    )
+    QueryFields.get_fields.cache_clear()
+    QueryFields.get_values.cache_clear()
+    yield log
+    QueryFields.get_fields.cache_clear()
+    QueryFields.get_values.cache_clear()
+
+
+def _is_insecure(verify) -> bool:
+    return isinstance(verify, ssl.SSLContext) and verify.verify_mode == ssl.CERT_NONE
+
+
+@pytest.mark.parametrize("insecure", [False, True])
+@pytest.mark.parametrize(
+    "command",
+    [["fields"], ["fields", "species"], ["preview"], ["download"]],
+    ids=["fields", "fields-values", "preview", "download"],
+)
+def test_cli_insecure_flag_reaches_every_request(tls_log, tmp_path, command, insecure):
+    """No test failed when `--insecure` was dropped from `fields` or `preview`."""
+    query_file = tmp_path / "query.yaml"
+    query_file.write_text("filters:\n  species: [mouse]\n  brain_region: [neocortex]\n")
+    args = list(command)
+    if command[0] != "fields":
+        args += [str(query_file), "-o", str(tmp_path / "out")]
+    if command[0] == "download":
+        args.append("--no-log")
+    if insecure:
+        args.append("--insecure")
+
+    result = CliRunner().invoke(app, args)
+
+    assert result.exit_code == 0, result.output
+    assert tls_log["sync"], "no field lookup was made"
+    if command[0] != "fields":
+        assert tls_log["async"], "no search request was made"
+    for verify in tls_log["sync"] + tls_log["async"]:
+        assert _is_insecure(verify) if insecure else verify is True
+
+
+def test_insecure_cli_command_does_not_leak_into_later_lookups(tls_log):
+    """`--insecure` set a process-wide switch that later in-process lookups kept using."""
+    assert CliRunner().invoke(app, ["fields", "--insecure"]).exit_code == 0
+    QueryFields.get_fields.cache_clear()
+
+    QueryFields.get_fields()
+
+    assert _is_insecure(tls_log["sync"][0])
+    assert tls_log["sync"][-1] is True
+
+
+def test_library_insecure_reaches_query_validation(tls_log, tmp_path):
+    """`insecure=True` reached only the async client, never the query field lookups."""
+    query_file = tmp_path / "query.yaml"
+    query_file.write_text("filters:\n  species: [mouse]\nsort:\n  field: species\n")
+
+    query = Query.from_file(query_file, insecure=True)
+    values = QueryFields.get_values("brain_region", insecure=True)
+    built = Query(insecure=True).filter("species", "rat").sort("brain_region").build()
+
+    assert query["species"] == ["mouse"]
+    assert values == {"neocortex"}
+    assert built["_sort"] == {"field": "brain_region", "order": "asc"}
+    assert tls_log["sync"]
+    assert all(_is_insecure(verify) for verify in tls_log["sync"])

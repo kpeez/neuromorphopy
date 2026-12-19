@@ -12,7 +12,7 @@ from rich.table import Table
 from neuromorphopy import NeuroMorphoClient, Query, QueryFields, search_and_download
 from neuromorphopy.api import DEFAULT_MAX_CONCURRENT
 
-from .utils import get_logger, set_insecure_tls, setup_logging
+from .utils import get_logger, setup_logging
 
 app = typer.Typer(
     help="Search and download neuron morphologies from NeuroMorpho.org",
@@ -76,17 +76,16 @@ def fields(
     ),
 ) -> None:
     """Explore available query fields and their values."""
-    set_insecure_tls(insecure)
     try:
         if field:
-            values = QueryFields.get_values(field)
+            values = QueryFields.get_values(field, insecure=insecure)
             table = Table(title=f"Valid values for {field}")
             table.add_column("Value", style="cyan")
             for value in sorted(values):
                 table.add_row(str(value))
             console.print(table)
         else:
-            fields = QueryFields.get_fields()
+            fields = QueryFields.get_fields(insecure=insecure)
             table = Table(title="Available query fields")
             table.add_column("Available fields for filtering", style="green")
             for f in sorted(fields):
@@ -139,13 +138,12 @@ def preview(
 ) -> None:
     """Validate a query file and preview the download without downloading."""
     output_dir = output_dir if output_dir is not None else Path.cwd() / "neurons"
-    set_insecure_tls(insecure)
 
     try:
         if not quiet:
             console.print("[cyan]Validating query...[/cyan]")
-        validate(query_file, quiet=not verbose)
-        query = Query.from_file(query_file)
+        validate(query_file, quiet=not verbose, insecure=insecure)
+        query = Query.from_file(query_file, insecure=insecure)
         preview_download(query, output_dir, metadata_filename, insecure=insecure)
 
     except Exception as err:
@@ -216,13 +214,12 @@ def download(
     """Search NeuroMorpho.org and download matching neurons based on a query file."""
     output_dir = output_dir if output_dir is not None else Path.cwd() / "neurons"
     logger = get_logger()
-    set_insecure_tls(insecure)
 
     try:
         if not quiet:
             console.print("[cyan]Validating query...[/cyan]")
-        validate(query_file, quiet=not verbose)
-        query = Query.from_file(query_file)
+        validate(query_file, quiet=not verbose, insecure=insecure)
+        query = Query.from_file(query_file, insecure=insecure)
 
         setup_logging(
             verbose=verbose,
@@ -277,7 +274,7 @@ def _validate_file_format(query_file: Path, table: Table) -> dict:
     return raw_query
 
 
-def _validate_sort_config(raw_query: dict, table: Table) -> None:
+def _validate_sort_config(raw_query: dict, table: Table, insecure: bool) -> None:
     """Validate sort configuration if present."""
     if "sort" not in raw_query:
         return
@@ -288,22 +285,22 @@ def _validate_sort_config(raw_query: dict, table: Table) -> None:
         raise ValueError("Invalid sort configuration")
 
     sort_field = sort_config["field"]
-    if sort_field not in QueryFields.get_fields():
+    if sort_field not in QueryFields.get_fields(insecure=insecure):
         table.add_row("Sort Config", "✗", f"Invalid sort field: {sort_field}")
         raise ValueError(f"Sort field '{sort_field}' is not a valid field")
 
     table.add_row("Sort Config", "✓", f"Valid sort configuration using field: {sort_field}")
 
 
-def _validate_fields_and_values(filters: dict, table: Table) -> None:
+def _validate_fields_and_values(filters: dict, table: Table, insecure: bool) -> None:
     """Validate all filter fields and their values."""
     invalid_fields = []
     for field, values in filters.items():
-        if field not in QueryFields.get_fields():
+        if field not in QueryFields.get_fields(insecure=insecure):
             invalid_fields.append(f"unknown field {field!r}")
             continue
 
-        valid_values = QueryFields.get_values(field)
+        valid_values = QueryFields.get_values(field, insecure=insecure)
         invalid_values = set(values) - valid_values
         if invalid_values:
             invalid_fields.append(f"{field}: invalid values {invalid_values}")
@@ -318,10 +315,12 @@ def _validate_fields_and_values(filters: dict, table: Table) -> None:
 def validate(
     query_file: Path,
     quiet: bool = False,
+    insecure: bool = False,
 ) -> tuple[bool, Table]:
     """Validate a query file's format, fields, and values.
 
     `quiet` hides the results of a successful validation. A failure always prints them.
+    `insecure` uses the legacy TLS context, with no certificate checks, for the field lookups.
 
     Raises:
         typer.Exit: If validation fails.
@@ -334,9 +333,9 @@ def validate(
 
     try:
         raw_query = _validate_file_format(query_file, table)
-        _validate_sort_config(raw_query, table)
-        _validate_fields_and_values(raw_query["filters"], table)
-        Query.from_file(query_file)
+        _validate_sort_config(raw_query, table, insecure)
+        _validate_fields_and_values(raw_query["filters"], table, insecure)
+        Query.from_file(query_file, insecure=insecure)
 
         if not quiet:
             console.print(table)
