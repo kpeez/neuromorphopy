@@ -8,6 +8,5 @@ from .api_utils import (
     generate_grouped_path,
     get_neuromorpho_ssl_context,
     request_url_get,
-    request_url_post,
 )
 from .logging import get_logger, setup_logging

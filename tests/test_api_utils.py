@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import httpx
 import pandas as pd
 import pytest
 
@@ -7,7 +8,6 @@ from neuromorphopy.utils.api_utils import (
     clean_metadata_columns,
     generate_grouped_path,
     request_url_get,
-    request_url_post,
 )
 
 
@@ -46,24 +46,12 @@ def test_generate_grouped_path():
 
 
 def test_request_url_get_error(mocker):
-    mock_client = mocker.patch("neuromorphopy.utils.api_utils.client")
-    mock_response = mocker.Mock()
-    mock_response.is_success = False
-    mock_response.status_code = 404
-    mock_response.text = "Not Found"
-    mock_client.get.return_value = mock_response
+    real_client = httpx.Client
+    transport = httpx.MockTransport(lambda request: httpx.Response(404, text="Not Found"))
+    mocker.patch(
+        "neuromorphopy.utils.api_utils.httpx.Client",
+        side_effect=lambda **kwargs: real_client(transport=transport, **kwargs),
+    )
 
     with pytest.raises(ValueError, match="Request failed: 404"):
         request_url_get("http://test.com")
-
-
-def test_request_url_post_error(mocker):
-    mock_client = mocker.patch("neuromorphopy.utils.api_utils.client")
-    mock_response = mocker.Mock()
-    mock_response.is_success = False
-    mock_response.status_code = 500
-    mock_response.text = "Server Error"
-    mock_client.post.return_value = mock_response
-
-    with pytest.raises(ValueError, match="Request failed: 500"):
-        request_url_post({"q": ["val"]})

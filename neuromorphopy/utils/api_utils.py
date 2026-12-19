@@ -41,26 +41,12 @@ def get_neuromorpho_ssl_context() -> ssl.SSLContext:
     return context
 
 
-# create shared client with custom SSL context
-client = httpx.Client(
-    verify=get_neuromorpho_ssl_context(),
-    timeout=60.0,
-    follow_redirects=True,
-)
-
-
 def request_url_get(url: str, **kwargs: Any) -> httpx.Response:
-    """Send GET request for a URL."""
-    response = client.get(url, **kwargs)
-    _check_response_validity(response)
-    return response
-
-
-def request_url_post(query: dict[str, list[str]], **kwargs: Any) -> httpx.Response:
-    """Send POST request."""
-    url = f"{NEUROMORPHO_API}/neuron/select/"
-    # httpx automatically sets Content-Type when using json parameter
-    response = client.post(url, json=query, **kwargs)
+    """Send a GET request with a short-lived client, for the synchronous field lookups."""
+    with httpx.Client(
+        verify=get_neuromorpho_ssl_context(), timeout=60.0, follow_redirects=True
+    ) as client:
+        response = client.get(url, **kwargs)
     _check_response_validity(response)
     return response
 
