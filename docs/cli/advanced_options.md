@@ -34,7 +34,7 @@ neuromorpho download query.yaml -o ./neurons --group-by species
 neuromorpho download query.yaml -o ./neurons --group-by species,cell_type
 ```
 
-A field with a list value, such as `brain_region`, gives one folder named after all its items (for example `neocortex, layer 5`). An empty value gives the folder `unknown`.
+A field with a list value, such as `brain_region`, gives one folder named after all its items (for example `neocortex, layer 5`). A missing or empty value gives the folder `unknown`. A folder name longer than 200 bytes is cut and ends with a short hash of the full value, so long values that share a start still get different folders.
 
 ## Query Validation
 

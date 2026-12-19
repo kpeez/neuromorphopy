@@ -97,3 +97,47 @@ def test_clean_metadata_columns_skips_lists_of_non_strings():
 
     assert cleaned["physical_integrity"].iloc[0] == [{"a": "B C"}]
     assert cleaned["species"].iloc[0] == "mouse"
+
+
+def test_group_path_parts_keeps_falsy_values_and_marks_missing_ones():
+    """0, 0.0 and False became 'unknown', and NaN became 'nan'."""
+    neuron = {
+        "zero": 0,
+        "zero_float": 0.0,
+        "flag": False,
+        "none": None,
+        "nan": float("nan"),
+        "na": pd.NA,
+        "empty": "",
+        "empty_list": [],
+    }
+
+    assert group_path_parts(neuron, ",".join(neuron)) == [
+        "0",
+        "0.0",
+        "False",
+        "unknown",
+        "unknown",
+        "unknown",
+        "unknown",
+        "unknown",
+    ]
+
+
+def test_group_path_parts_caps_long_values_and_keeps_them_distinct():
+    """A cell_type over 255 bytes made the folder name too long (OSError errno 36)."""
+    long_a = ["interneuron"] * 30
+    long_b = [*long_a, "basket"]
+    long_utf8 = "é" * 200  # 400 bytes
+
+    (part_a,) = group_path_parts({"cell_type": long_a}, "cell_type")
+    (part_b,) = group_path_parts({"cell_type": long_b}, "cell_type")
+    (part_utf8,) = group_path_parts({"cell_type": long_utf8}, "cell_type")
+
+    for part in (part_a, part_b, part_utf8):
+        assert len(part.encode("utf-8")) <= 200
+    assert part_a.startswith("interneuron, interneuron")
+    assert part_a != part_b
+    assert part_a == group_path_parts({"cell_type": list(long_a)}, "cell_type")[0]
+    assert part_utf8.startswith("é")
+    assert group_path_parts({"cell_type": "x" * 200}, "cell_type") == ["x" * 200]

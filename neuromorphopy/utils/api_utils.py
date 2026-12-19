@@ -10,6 +10,8 @@ TLS:
     CLI `--insecure` flag. No setting outlives the call that receives it.
 """
 
+import hashlib
+import math
 import re
 import ssl
 from importlib.metadata import version
@@ -101,14 +103,41 @@ def clean_metadata_columns(metadata: pd.DataFrame) -> pd.DataFrame:
 
 
 _UNSAFE_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+# File systems cap a name at 255 bytes; this leaves room and keeps paths short.
+MAX_FOLDER_NAME_BYTES = 200
+_HASH_CHARS = 12
+
+
+def _is_missing(value: Any) -> bool:
+    """Whether a metadata value is absent: None, NA, NaN, an empty string, or an empty list."""
+    if value is None or value is pd.NA:
+        return True
+    if isinstance(value, float):
+        return math.isnan(value)
+    return isinstance(value, str | list) and len(value) == 0
+
+
+def _cap_folder_name(name: str, full_value: str) -> str:
+    """Shorten a folder name to `MAX_FOLDER_NAME_BYTES` of UTF-8.
+
+    A long name keeps its start, cut on a character boundary, and ends with `-` and a hash of
+    the full value, so two long values that share a start still get different folders.
+    """
+    encoded = name.encode("utf-8")
+    if len(encoded) <= MAX_FOLDER_NAME_BYTES:
+        return name
+    digest = hashlib.sha256(full_value.encode("utf-8")).hexdigest()[:_HASH_CHARS]
+    head = encoded[: MAX_FOLDER_NAME_BYTES - _HASH_CHARS - 1].decode("utf-8", errors="ignore")
+    return f"{head.rstrip()}-{digest}"
 
 
 def group_path_parts(neuron_data: dict[str, Any], group_by: str) -> list[str]:
     """Return the folder names that group a neuron's file by metadata fields.
 
     A list value becomes its items joined with ", " (for example `neocortex, layer 5`).
-    Characters that a file system may reject become `_`. An empty or missing value becomes
-    `unknown`.
+    Characters that a file system may reject become `_`. A missing value (None, NA, NaN, an
+    empty string, or an empty list) becomes `unknown`; 0 and False are kept. A name longer
+    than `MAX_FOLDER_NAME_BYTES` is shortened and ends with a hash of the full value.
 
     Args:
         neuron_data: Dictionary containing neuron metadata
@@ -122,6 +151,10 @@ def group_path_parts(neuron_data: dict[str, Any], group_by: str) -> list[str]:
         field = field.strip()
         if field in neuron_data:
             value = neuron_data[field]
-            text = ", ".join(map(str, value)) if isinstance(value, list) else str(value or "")
-            parts.append(_UNSAFE_FILENAME_CHARS.sub("_", text).strip() or "unknown")
+            if _is_missing(value):
+                parts.append("unknown")
+                continue
+            text = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+            name = _UNSAFE_FILENAME_CHARS.sub("_", text).strip() or "unknown"
+            parts.append(_cap_folder_name(name, text))
     return parts

@@ -400,3 +400,15 @@ def test_manifest_load_drops_a_torn_last_line(tmp_path):
     assert list(reloaded.rows) == ["a"]
     assert reloaded.is_verified("a", swc_path, "downloads/a.swc")
     assert sorted(_manifest(tmp_path)) == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_download_groups_by_a_value_longer_than_a_file_name(mock_transport, tmp_path):
+    mock_transport(lambda request: httpx.Response(200, content=SWC_BYTES))
+    neuron = {"neuron_name": "a", "archive": "X", "cell_type": ["interneuron"] * 30}
+
+    summary = await _download([neuron], tmp_path, group_by="cell_type")
+
+    assert (summary.written, summary.failed) == (1, 0)
+    (written,) = (tmp_path / "downloads").rglob("a.swc")
+    assert written.read_bytes() == SWC_BYTES
