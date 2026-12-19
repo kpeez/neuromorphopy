@@ -314,6 +314,20 @@ def test_write_atomic_failure_keeps_the_old_file_and_leaves_no_temp_file(mocker,
     assert [p.name for p in tmp_path.iterdir()] == ["a.swc"]
 
 
+def test_manifest_save_failure_keeps_the_old_file_and_leaves_no_temp_file(mocker, tmp_path):
+    manifest_path = tmp_path / MANIFEST_FILENAME
+    manifest = DownloadManifest(manifest_path)
+    manifest.append({"neuron_name": "a", "ok": True})
+    before = manifest_path.read_bytes()
+    mocker.patch.object(download_module.os, "replace", side_effect=OSError(28, "No space"))
+
+    with pytest.raises(OSError, match="No space"):
+        manifest.save()
+
+    assert manifest_path.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == [MANIFEST_FILENAME]
+
+
 KILLED_RUN = textwrap.dedent(
     """
     import asyncio, os, sys
