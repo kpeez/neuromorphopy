@@ -226,6 +226,20 @@ async def test_download_never_writes_outside_the_output_dir(mock_transport, tmp_
         assert row["error"].startswith("not written: unsafe path component")
 
 
+@pytest.mark.asyncio
+async def test_download_groups_an_empty_value_under_unknown(mock_transport, tmp_path):
+    """An empty group value became an empty path component, so the neuron always failed."""
+    mock_transport(lambda request: httpx.Response(200, content=SWC_BYTES))
+    neuron = {"neuron_name": "ACC1", "archive": "X", "species": "mouse", "scientific_name": ""}
+
+    summary = await _download([neuron], tmp_path, group_by="species,scientific_name")
+
+    assert (summary.written, summary.failed) == (1, 0)
+    path = tmp_path / "downloads" / "mouse" / "unknown" / "ACC1.swc"
+    assert path.read_bytes() == SWC_BYTES
+    assert _manifest(tmp_path)["ACC1"]["path"] == "downloads/mouse/unknown/ACC1.swc"
+
+
 @pytest.mark.parametrize(
     "name", ["D'Angelo_cell", "cell (1)+[2]", "WT-9", "a..b", "...", "name with space"]
 )

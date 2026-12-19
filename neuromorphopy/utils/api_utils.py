@@ -82,6 +82,8 @@ def clean_metadata_columns(metadata: pd.DataFrame) -> pd.DataFrame:
 def group_path_parts(neuron_data: dict[str, Any], group_by: str) -> list[str]:
     """Return the folder names that group a neuron's file by metadata fields.
 
+    `/` and `\\` become `_`. An empty value becomes `unknown`.
+
     Args:
         neuron_data: Dictionary containing neuron metadata
         group_by: Comma-separated list of fields to group by
@@ -93,5 +95,6 @@ def group_path_parts(neuron_data: dict[str, Any], group_by: str) -> list[str]:
     for field in group_by.split(","):
         field = field.strip()
         if field in neuron_data:
-            parts.append(str(neuron_data[field]).replace("/", "_").replace("\\", "_"))
+            name = str(neuron_data[field]).replace("/", "_").replace("\\", "_")
+            parts.append(name or "unknown")
     return parts
