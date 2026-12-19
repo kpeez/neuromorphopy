@@ -56,26 +56,32 @@ def _check_response_validity(response: httpx.Response) -> None:
         raise ValueError(f"Request failed: {response.status_code} - {response.text}")
 
 
+# Free text and case-sensitive URLs, which the cleaning would corrupt.
+UNCLEANED_COLUMNS = frozenset({"neuron_name", "note", "png_url"})
+
+
 def clean_metadata_columns(metadata: pd.DataFrame) -> pd.DataFrame:
-    """Clean columns of dataframe using vectorized operations."""
+    """Normalize text metadata: join list values, then lowercase and join words with `_`.
+
+    Cleans only columns whose values are all strings or lists of strings, except the columns
+    in `UNCLEANED_COLUMNS`. Numbers, dictionaries, and missing values are kept as they are.
+    """
     df = metadata.copy()
-
-    def clean_str_column(col: pd.Series) -> pd.Series:
-        if not pd.api.types.is_string_dtype(col):
-            col = col.astype(str)
-
-        return (
-            col.str.strip("[]")
+    for col_name in df.columns:
+        values = df[col_name].dropna()
+        if col_name in UNCLEANED_COLUMNS or values.empty:
+            continue
+        if not values.map(lambda value: isinstance(value, str | list)).all():
+            continue
+        text = df[col_name].map(
+            lambda value: ", ".join(map(str, value)) if isinstance(value, list) else value
+        )
+        df[col_name] = (
+            text.str.strip("[]")
             .str.replace("'", "", regex=False)
-            .str.replace("layer ", "", regex=False)
             .str.replace(r"(?<=\w)[, ](?=\w)", "_", regex=True)
             .str.lower()
         )
-
-    mask = (pd.api.types.is_object_dtype(df.dtypes)) & (df.columns != "neuron_name")
-    for col_name in df.columns[mask]:
-        df[col_name] = clean_str_column(df[col_name])
-
     return df
 
 

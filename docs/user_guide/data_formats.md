@@ -53,6 +53,8 @@ When downloading neurons, neuromorphopy automatically saves metadata in CSV form
 
 The metadata fields match the query fields available through the NeuroMorpho API.
 
+Text columns are normalized: list values are joined with `, `, letters are lowercased, and a space or comma between two words becomes `_` (for example, `["neocortex", "layer 5"]` becomes `neocortex, layer_5`). `neuron_name`, `note`, `png_url`, numeric columns, and missing values are kept as the API sent them.
+
 ## Download Manifest
 
 `download_manifest.csv`, in the output directory, has one row for each neuron with the outcome of its latest download attempt: the URL, HTTP status, attempt count, error, byte count, SWC line counts, sha256, and `ok`.
