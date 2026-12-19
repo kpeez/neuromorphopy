@@ -26,6 +26,8 @@ sort:  # optional
   ascending: true
 ```
 
+A neuron must match every field in `filters`. `sort` is the only sort schema: `field` and an optional `ascending` (default `true`). Use `ascending: false` for descending order.
+
 Load the query using:
 
 ```python

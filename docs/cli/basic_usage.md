@@ -32,6 +32,7 @@ Options:
 - `-m, --metadata-filename`: Specify the target metadata filename (for preview display)
 - `--verbose`: Show detailed validation output
 - `--quiet`: Suppress validation output except errors
+- `--insecure`: Skip TLS certificate checks (see [Advanced Options](advanced_options.md))
 
 ### Download Neurons (`download`)
 
@@ -50,6 +51,9 @@ Options:
 - `--verbose`: Show detailed progress
 - `--quiet`: Suppress all output except errors
 - `--no-log`: Disable automatic log file creation
+- `--insecure`: Skip TLS certificate checks (see [Advanced Options](advanced_options.md))
+
+`download` exits with code 1 when validation, the search, or any file download fails. Run the same command again to retry the failed files; files already verified are skipped.
 
 ## Query File Format
 
