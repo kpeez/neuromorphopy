@@ -30,12 +30,14 @@ def mock_session(mocker, mock_response):
 
 def _page(names: list[str], total: int) -> dict:
     return {
-        "_embedded": {"neuronResources": [{"neuron_name": n} for n in names]},
+        "_embedded": {
+            "neuronResources": [{"neuron_id": int(n[1:]), "neuron_name": n} for n in names]
+        },
         "page": {"totalElements": total},
     }
 
 
-def _search_handler(total: int, page_size_default: int = 100):
+def _search_handler(total: int):
     """Serve `total` fake neurons named n0..n{total-1}, paged by the request's size."""
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -50,7 +52,7 @@ def _search_handler(total: int, page_size_default: int = 100):
 @pytest.mark.asyncio
 async def test_search_sends_filters_as_json_post_body(mock_transport):
     """Space-joined `q` filters made the server honor only the first field."""
-    requests = mock_transport(_search_handler(total=150))
+    requests = mock_transport(_search_handler(total=1150))
     query = {
         "species": ["rat"],
         "brain_region": ["neocortex"],
@@ -60,8 +62,8 @@ async def test_search_sends_filters_as_json_post_body(mock_transport):
     async with NeuroMorphoClient() as client:
         neurons = await client.search_neurons(query, show_progress=False)
 
-    assert len(neurons) == 150
-    assert len(requests) >= 2
+    assert len(neurons) == 1150
+    assert len(requests) == 3
     for request in requests:
         assert request.method == "POST"
         assert request.url.path == "/api/neuron/select"
@@ -83,14 +85,98 @@ async def test_search_without_filters_uses_get(mock_transport):
 
 @pytest.mark.asyncio
 async def test_search_neurons_pagination(mock_transport):
-    mock_transport(_search_handler(total=150))
+    requests = mock_transport(_search_handler(total=1150))
 
     async with NeuroMorphoClient() as client:
         neurons = await client.search_neurons({"species": ["mouse"]}, show_progress=False)
 
-    assert len(neurons) == 150
+    assert len(neurons) == 1150
     assert neurons[0]["neuron_name"] == "n0"
-    assert neurons[-1]["neuron_name"] == "n149"
+    assert neurons[-1]["neuron_name"] == "n1149"
+    assert sorted(int(r.url.params["page"]) for r in requests) == [0, 1, 2]
+    assert {r.url.params["size"] for r in requests} == {"500"}
+
+
+@pytest.mark.asyncio
+async def test_search_retries_transient_page_failures(mock_transport):
+    """One failed page aborted the whole search."""
+    serve = _search_handler(total=1000)
+    failures = [
+        httpx.Response(503, text="busy"),
+        httpx.ConnectTimeout("timed out"),
+        httpx.Response(200, text="<html>error page</html>"),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params["page"] == "1" and failures:
+            failure = failures.pop(0)
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+        return serve(request)
+
+    requests = mock_transport(handler)
+
+    async with NeuroMorphoClient() as client:
+        neurons = await client.search_neurons({"species": ["mouse"]}, show_progress=False)
+
+    assert len(neurons) == 1000
+    assert [r.url.params["page"] for r in requests].count("1") == 4
+
+
+@pytest.mark.asyncio
+async def test_search_gives_up_after_max_attempts(mock_transport):
+    requests = mock_transport(lambda request: httpx.Response(502, text="bad gateway"))
+
+    async with NeuroMorphoClient() as client:
+        with pytest.raises(ApiError, match="after 6 attempts"):
+            await client.search_neurons({"species": ["mouse"]}, show_progress=False)
+
+    assert len(requests) == 6
+
+
+@pytest.mark.asyncio
+async def test_search_does_not_retry_client_errors(mock_transport):
+    requests = mock_transport(lambda request: httpx.Response(400, text="bad request"))
+
+    async with NeuroMorphoClient() as client:
+        with pytest.raises(ApiError) as excinfo:
+            await client.search_neurons({"species": ["mouse"]}, show_progress=False)
+
+    assert excinfo.value.status_code == 400
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_search_rejects_short_result(mock_transport):
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        names = [f"n{i}" for i in range(page * 500, page * 500 + 400)]  # 100 rows short per page
+        return httpx.Response(200, json=_page(names, 1000))
+
+    mock_transport(handler)
+
+    async with NeuroMorphoClient() as client:
+        with pytest.raises(ApiError, match="Incomplete search"):
+            await client.search_neurons({"species": ["mouse"]}, show_progress=False)
+
+
+@pytest.mark.asyncio
+async def test_search_rejects_duplicate_neuron_ids(mock_transport):
+    """An unstable sort can repeat a record on two pages and drop another."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        names = [f"n{i}" for i in range(page * 500, page * 500 + 500)]
+        if page == 0:
+            names[0] = "n1"  # n1 twice, n0 never
+        return httpx.Response(200, json=_page(names, 1000))
+
+    mock_transport(handler)
+
+    async with NeuroMorphoClient() as client:
+        with pytest.raises(ApiError, match="999 unique"):
+            await client.search_neurons({"species": ["mouse"]}, show_progress=False)
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,5 @@
 import asyncio
+import random
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
@@ -18,6 +19,11 @@ from .utils import (
 )
 
 logger = get_logger()
+
+PAGE_SIZE = 500  # the server's maximum page size for neuron records
+MAX_ATTEMPTS = 6
+RETRY_BASE_DELAY = 1.0  # seconds; attempt n waits a random 0 to base * 2**n, at most the cap
+RETRY_MAX_DELAY = 60.0
 
 
 class NeuroMorphoClient:
@@ -80,25 +86,56 @@ class NeuroMorphoClient:
             params["sort"] = f"{sort_info['field']},{sort_info['order']}"
 
         if filters:
-            response = await self.client.post(
-                f"{self.base_url}/neuron/select", params=params, json=filters
+            data = await self._request_json(
+                "POST", f"{self.base_url}/neuron/select", params=params, json=filters
             )
         else:
-            response = await self.client.get(f"{self.base_url}/neuron", params=params)
+            data = await self._request_json("GET", f"{self.base_url}/neuron", params=params)
 
-        try:
-            response.raise_for_status()
-        except httpx.HTTPStatusError as e:
-            raise ApiError(f"HTTP Error: {e}", status_code=response.status_code) from e
-        data = response.json()
         try:
             total = int(data["page"]["totalElements"])
         except (KeyError, TypeError, ValueError) as e:
-            raise ApiError(
-                f"Unexpected API response format: {str(data)[:200]}",
-                status_code=response.status_code,
-            ) from e
+            raise ApiError(f"Unexpected API response format: {str(data)[:200]}") from e
         return data.get("_embedded", {}).get("neuronResources", []), total
+
+    async def _request_json(
+        self,
+        method: str,
+        url: str,
+        params: dict[str, Any],
+        json: dict[str, Any] | None = None,
+    ) -> Any:
+        """Send a request and return its JSON body, with retries for transient failures.
+
+        Retries timeouts, connection errors, HTTP 429 and 5xx, and HTTP 200 bodies that are not
+        JSON, with exponential backoff and full jitter. Other HTTP errors raise at once.
+        """
+        error = ""
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                response = await self.client.request(method, url, params=params, json=json)
+            except httpx.TransportError as e:
+                error = f"{type(e).__name__}: {e}"
+            else:
+                if response.status_code == 429 or response.status_code >= 500:
+                    error = f"HTTP {response.status_code}"
+                elif response.is_error:
+                    raise ApiError(
+                        f"{method} {response.url}: {response.text[:200]}",
+                        status_code=response.status_code,
+                    )
+                else:
+                    try:
+                        return response.json()
+                    except ValueError:
+                        error = f"HTTP {response.status_code} with a body that is not JSON"
+            if attempt < MAX_ATTEMPTS:
+                delay = random.uniform(0, min(RETRY_MAX_DELAY, RETRY_BASE_DELAY * 2**attempt))
+                logger.warning(
+                    f"{method} {url} attempt {attempt} failed ({error}); retry in {delay:.1f}s"
+                )
+                await asyncio.sleep(delay)
+        raise ApiError(f"{method} {url} failed after {MAX_ATTEMPTS} attempts: {error}")
 
     async def search_neurons(
         self,
@@ -120,31 +157,40 @@ class NeuroMorphoClient:
         Returns:
             List of neuron dictionaries
         """
-        size = 100  # page size for fetching results
         sem = asyncio.Semaphore(self.max_concurrent)
 
-        _, total = await self._fetch_page(query, page=0, size=1)
+        first_page, total = await self._fetch_page(query, page=0, size=PAGE_SIZE)
 
         if total == 0:
             print("No neurons found matching the criteria.")
             return []
 
         print(f"Found {total} neurons. Fetching details...")
-        pages = (total + size - 1) // size
+        pages = (total + PAGE_SIZE - 1) // PAGE_SIZE
 
         async def fetch_with_sem(page: int) -> list[dict[str, Any]]:
             async with sem:
-                neurons, _ = await self._fetch_page(query, page, size)
-                return neurons
+                neurons, page_total = await self._fetch_page(query, page, PAGE_SIZE)
+            if page_total != total:
+                raise ApiError(
+                    f"The match count changed from {total} to {page_total} during the search"
+                )
+            return neurons
 
-        tasks = [fetch_with_sem(page) for page in range(pages)]
+        tasks = [fetch_with_sem(page) for page in range(1, pages)]
         results: list[list[dict[str, Any]]]
         if show_progress:
-            results = await tqdm.gather(*tasks, desc="Fetching neurons", total=pages)
+            results = await tqdm.gather(*tasks, desc="Fetching neurons", total=pages - 1)
         else:
             results = await asyncio.gather(*tasks)
 
-        neurons = [neuron for page_results in results for neuron in page_results]
+        neurons = first_page + [neuron for page_results in results for neuron in page_results]
+        n_unique = len({neuron["neuron_id"] for neuron in neurons})
+        if len(neurons) != total or n_unique != total:
+            raise ApiError(
+                f"Incomplete search: got {len(neurons)} records with {n_unique} unique "
+                f"neuron_id values, expected {total}"
+            )
 
         if output_dir:
             output_dir = Path(output_dir)

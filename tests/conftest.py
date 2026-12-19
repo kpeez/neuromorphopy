@@ -76,3 +76,9 @@ def mock_transport(mocker):
         return requests
 
     return install
+
+
+@pytest.fixture(autouse=True)
+def no_retry_delay(monkeypatch):
+    """Retry at once in tests."""
+    monkeypatch.setattr("neuromorphopy.api.RETRY_BASE_DELAY", 0.0)
