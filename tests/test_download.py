@@ -1,4 +1,9 @@
+import asyncio
 import csv
+import os
+import subprocess
+import sys
+import textwrap
 
 import httpx
 import pytest
@@ -6,7 +11,16 @@ from typer.testing import CliRunner
 
 from neuromorphopy.api import NeuroMorphoClient
 from neuromorphopy.cli import app
-from neuromorphopy.io.download import MANIFEST_FILENAME, check_swc, safe_path, swc_url
+from neuromorphopy.io import download as download_module
+from neuromorphopy.io.download import (
+    MANIFEST_FILENAME,
+    DownloadManifest,
+    check_swc,
+    safe_path,
+    sha256_file,
+    swc_url,
+    write_atomic,
+)
 
 # Not UTF-8 (0xe9) and CRLF line ends: decoding and re-encoding the text changes these bytes.
 SWC_BYTES = b"# caf\xe9 note\r\n1 1 0.0 0.0 0.0 1.0 -1\r\n2 3 1.0 1.0 1.0 0.5 1\r\n"
@@ -226,3 +240,89 @@ def test_safe_path_rejects_a_symlink_that_leaves_the_base(tmp_path):
 
     with pytest.raises(ValueError, match="outside"):
         safe_path(base, "link", "a.swc")
+
+
+def test_write_atomic_failure_keeps_the_old_file_and_leaves_no_temp_file(mocker, tmp_path):
+    path = tmp_path / "a.swc"
+    path.write_bytes(b"old")
+    mocker.patch.object(download_module.os, "fsync", side_effect=OSError(5, "I/O error"))
+
+    with pytest.raises(OSError, match="I/O error"):
+        write_atomic(path, SWC_BYTES)
+
+    assert path.read_bytes() == b"old"
+    assert [p.name for p in tmp_path.iterdir()] == ["a.swc"]
+
+
+KILLED_RUN = textwrap.dedent(
+    """
+    import asyncio, os, sys
+    from pathlib import Path
+    from unittest import mock
+
+    import httpx
+
+    from neuromorphopy.api import NeuroMorphoClient
+
+    served = []
+
+    def handler(request):
+        if len(served) == 2:
+            os._exit(9)  # killed while it fetches the third file
+        served.append(request)
+        return httpx.Response(200, content=b"1 1 0 0 0 1 -1\\n")
+
+    real_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+
+    async def main():
+        with mock.patch(
+            "neuromorphopy.api.httpx.AsyncClient",
+            side_effect=lambda **kw: real_client(transport=transport, **kw),
+        ):
+            async with NeuroMorphoClient(max_concurrent=1) as client:
+                neurons = [{"neuron_name": n, "archive": "X"} for n in ("a", "b", "c")]
+                await client.download_neurons(neurons, Path(sys.argv[1]), show_progress=False)
+
+    asyncio.run(main())
+    """
+)
+
+
+def test_killed_run_keeps_the_rows_of_finished_files(mock_transport, tmp_path):
+    """A run killed after 2 of 3 files keeps 2 ok rows, so a rerun fetches only the third."""
+    run = subprocess.run(
+        [sys.executable, "-c", KILLED_RUN, str(tmp_path)],
+        capture_output=True,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        check=False,
+    )
+    assert run.returncode == 9, run.stderr.decode()
+    rows = _manifest(tmp_path)
+    assert sorted(rows) == ["a", "b"]
+    assert {row["ok"] for row in rows.values()} == {"True"}
+
+    requests = mock_transport(lambda request: httpx.Response(200, content=b"1 1 0 0 0 1 -1\n"))
+    neurons = [{"neuron_name": n, "archive": "X"} for n in ("a", "b", "c")]
+    summary = asyncio.run(_download(neurons, tmp_path))
+
+    assert (summary.written, summary.skipped, summary.failed) == (1, 2, 0)
+    assert [r.url.path.rsplit("/", 1)[-1] for r in requests] == ["c.CNG.swc"]
+
+
+def test_manifest_load_drops_a_torn_last_line(tmp_path):
+    """A run killed mid-append left `2,go`, which loaded as a row for a neuron named `go`."""
+    swc_path = tmp_path / "downloads" / "a.swc"
+    swc_path.parent.mkdir()
+    swc_path.write_bytes(SWC_BYTES)
+    manifest_path = tmp_path / MANIFEST_FILENAME
+    row = {"neuron_name": "a", "path": "downloads/a.swc", "sha256": sha256_file(swc_path)}
+    DownloadManifest(manifest_path).append({**row, "neuron_id": 1, "ok": True})
+    with manifest_path.open("a", encoding="utf-8") as fh:
+        fh.write("2,go")
+
+    reloaded = DownloadManifest(manifest_path)
+
+    assert list(reloaded.rows) == ["a"]
+    assert reloaded.is_verified("a", swc_path, "downloads/a.swc")
+    assert sorted(_manifest(tmp_path)) == ["a"]

@@ -89,11 +89,15 @@ def write_atomic(path: Path, data: bytes) -> None:
     """Write bytes through a temporary file, so the path holds either nothing or all of them."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-    with tmp.open("wb") as fh:
-        fh.write(data)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    try:
+        with tmp.open("wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def sha256_file(path: Path) -> str:
@@ -104,11 +108,25 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _is_complete_row(row: dict[Any, Any]) -> bool:
+    """Whether a row read by `csv.DictReader` has exactly the manifest fields and an `ok` flag.
+
+    `DictReader` sets missing fields to None and puts extra fields under the key None.
+    """
+    return (
+        list(row) == list(MANIFEST_FIELDS)
+        and None not in row.values()
+        and bool(row["neuron_name"])
+        and row["ok"] in ("True", "False")
+    )
+
+
 class DownloadManifest:
     """One row per neuron with the outcome of its latest download attempt.
 
     Rows are appended as downloads finish, so an interrupted run keeps its progress. The last
-    row for a neuron wins. `save()` rewrites the file with one row per neuron.
+    row for a neuron wins. Loading drops rows that do not match the schema, such as a line cut
+    short when a run was killed. `save()` rewrites the file with one row per neuron.
     """
 
     def __init__(self, path: Path):
@@ -117,9 +135,9 @@ class DownloadManifest:
         if path.exists():
             with path.open(newline="", encoding="utf-8") as fh:
                 for row in csv.DictReader(fh):
-                    if row.get("neuron_name"):
+                    if _is_complete_row(row):
                         self.rows[row["neuron_name"]] = row
-        self.save()  # drops a partial last line from an interrupted run
+        self.save()
 
     def is_verified(self, neuron_name: str, path: Path, relative_path: str) -> bool:
         """Whether the neuron's file was written by a successful download and is unchanged."""
