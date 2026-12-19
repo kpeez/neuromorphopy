@@ -68,6 +68,13 @@ def _check_response_validity(response: httpx.Response) -> None:
 UNCLEANED_COLUMNS = frozenset({"neuron_name", "note", "png_url"})
 
 
+def _is_text(value: Any) -> bool:
+    """Whether a value is a string or a list of strings."""
+    if isinstance(value, list):
+        return all(isinstance(item, str) for item in value)
+    return isinstance(value, str)
+
+
 def clean_metadata_columns(metadata: pd.DataFrame) -> pd.DataFrame:
     """Normalize text metadata: join list values, then lowercase and join words with `_`.
 
@@ -79,7 +86,7 @@ def clean_metadata_columns(metadata: pd.DataFrame) -> pd.DataFrame:
         values = df[col_name].dropna()
         if col_name in UNCLEANED_COLUMNS or values.empty:
             continue
-        if not values.map(lambda value: isinstance(value, str | list)).all():
+        if not values.map(_is_text).all():
             continue
         text = df[col_name].map(
             lambda value: ", ".join(map(str, value)) if isinstance(value, list) else value

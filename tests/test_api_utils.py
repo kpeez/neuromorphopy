@@ -87,3 +87,13 @@ def test_request_url_get_error(mocker):
 
     with pytest.raises(ValueError, match="Request failed: 404"):
         request_url_get("http://test.com")
+
+
+def test_clean_metadata_columns_skips_lists_of_non_strings():
+    """A list of dicts passed the text test and became the string '{a: b_c}'."""
+    df = pd.DataFrame({"physical_integrity": [[{"a": "B C"}]], "species": [["Mouse"]]})
+
+    cleaned = clean_metadata_columns(df)
+
+    assert cleaned["physical_integrity"].iloc[0] == [{"a": "B C"}]
+    assert cleaned["species"].iloc[0] == "mouse"
