@@ -5,7 +5,6 @@ inputs:
   python-version:
     description: "Python version"
     required: true
-    default: "3.13"
   install-args:
     description: "Extra args for uv sync (e.g., --group ci)"
     required: false
