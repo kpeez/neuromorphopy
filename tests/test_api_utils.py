@@ -60,6 +60,23 @@ def test_group_path_parts():
     assert group_path_parts(neuron, "species,archive") == ["mouse", "Allen_Institute"]
 
 
+def test_group_path_parts_joins_list_values():
+    """List values became folders named like "['neocortex', 'layer 5']"."""
+    neuron = {
+        "brain_region": ["neocortex", "layer 5"],
+        "cell_type": [],
+        "strain": None,
+        "x": 'a:b"c',
+    }
+
+    assert group_path_parts(neuron, "brain_region,cell_type,strain,x") == [
+        "neocortex, layer 5",
+        "unknown",
+        "unknown",
+        "a_b_c",
+    ]
+
+
 def test_request_url_get_error(mocker):
     real_client = httpx.Client
     transport = httpx.MockTransport(lambda request: httpx.Response(404, text="Not Found"))

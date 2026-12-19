@@ -8,6 +8,7 @@ TLS:
     `set_insecure_tls(True)` for the synchronous field lookups, or the CLI `--insecure` flag.
 """
 
+import re
 import ssl
 from importlib.metadata import version
 from typing import Any
@@ -93,10 +94,15 @@ def clean_metadata_columns(metadata: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+_UNSAFE_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
 def group_path_parts(neuron_data: dict[str, Any], group_by: str) -> list[str]:
     """Return the folder names that group a neuron's file by metadata fields.
 
-    `/` and `\\` become `_`. An empty value becomes `unknown`.
+    A list value becomes its items joined with ", " (for example `neocortex, layer 5`).
+    Characters that a file system may reject become `_`. An empty or missing value becomes
+    `unknown`.
 
     Args:
         neuron_data: Dictionary containing neuron metadata
@@ -109,6 +115,7 @@ def group_path_parts(neuron_data: dict[str, Any], group_by: str) -> list[str]:
     for field in group_by.split(","):
         field = field.strip()
         if field in neuron_data:
-            name = str(neuron_data[field]).replace("/", "_").replace("\\", "_")
-            parts.append(name or "unknown")
+            value = neuron_data[field]
+            text = ", ".join(map(str, value)) if isinstance(value, list) else str(value or "")
+            parts.append(_UNSAFE_FILENAME_CHARS.sub("_", text).strip() or "unknown")
     return parts

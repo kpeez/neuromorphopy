@@ -34,6 +34,8 @@ neuromorpho download query.yaml -o ./neurons --group-by species
 neuromorpho download query.yaml -o ./neurons --group-by species,cell_type
 ```
 
+A field with a list value, such as `brain_region`, gives one folder named after all its items (for example `neocortex, layer 5`). An empty value gives the folder `unknown`.
+
 ## Query Validation
 
 Validation runs automatically when using the `preview` or `download` commands. If the query file is invalid, the command will exit with an error.
