@@ -5,8 +5,8 @@
 Control parallel downloads using the `-c` or `--concurrent` option with the `download` command:
 
 ```bash
-neuromorpho download query.yaml -c 30  # Increase concurrent downloads
-neuromorpho download query.yaml -c 5   # Reduce for slower connections
+neuromorpho download query.yaml -c 8  # More concurrent requests (default 4, at most 16)
+neuromorpho download query.yaml -c 2  # Fewer, for slower connections
 ```
 
 ## Custom Output Structure
@@ -33,6 +33,8 @@ neuromorpho download query.yaml -o ./neurons --group-by species
 # Group by multiple fields (e.g., ./neurons/downloads/mouse/pyramidal/...)
 neuromorpho download query.yaml -o ./neurons --group-by species,cell_type
 ```
+
+A field with a list value, such as `brain_region`, gives one folder named after all its items (for example `neocortex, layer 5`). A missing or empty value gives the folder `unknown`. A folder name longer than 200 bytes is cut and ends with a short hash of the full value, so long values that share a start still get different folders.
 
 ## Query Validation
 
@@ -61,4 +63,12 @@ neuromorpho download query.yaml
 
 # Disable logging
 neuromorpho download query.yaml --no-log
+```
+
+## TLS Certificate Verification
+
+`neuromorphopy` verifies the NeuroMorpho.org TLS certificate. If the server fails verification, `--insecure` (on `fields`, `preview`, and `download`) uses the legacy TLS settings that older versions always used: no certificate or hostname checks, and weak DH keys allowed. Use it only when verification fails.
+
+```bash
+neuromorpho download query.yaml --insecure
 ```

@@ -45,7 +45,7 @@ Options:
 
 - `-o, --output-dir`: Output directory (default: ./neurons)
 - `-m, --metadata-filename`: Metadata filename (default: metadata.csv)
-- `-c, --concurrent`: Max concurrent downloads (default: 20)
+- `-c, --concurrent`: Max concurrent requests (default: 4, at most 16)
 - `--group-by`: Comma-separated fields to group downloads (e.g., `species,brain_region`)
 - `--verbose`: Show detailed progress
 - `--quiet`: Suppress all output except errors

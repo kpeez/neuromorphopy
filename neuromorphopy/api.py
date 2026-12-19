@@ -22,13 +22,18 @@ from .io.download import (
 )
 from .utils import (
     NEUROMORPHO_API,
+    USER_AGENT,
     clean_metadata_columns,
     get_logger,
-    get_neuromorpho_ssl_context,
     group_path_parts,
+    tls_verify,
 )
 
 logger = get_logger()
+
+# NeuroMorpho.org is one shared academic server. 4 concurrent requests is the rate of the
+# 2026-12-18 audit pull, which ran without errors; the CLI allows at most 16.
+DEFAULT_MAX_CONCURRENT = 4
 
 PAGE_SIZE = 500  # the server's maximum page size for neuron records
 MAX_ATTEMPTS = 6
@@ -49,9 +54,18 @@ class DownloadSummary:
 class NeuroMorphoClient:
     def __init__(
         self,
-        max_concurrent: int = 20,
+        max_concurrent: int = DEFAULT_MAX_CONCURRENT,
         max_connections: int = 100,
+        insecure: bool = False,
     ):
+        """Create a client. Use it as an async context manager.
+
+        Args:
+            max_concurrent: Maximum concurrent requests
+            max_connections: Maximum open connections
+            insecure: Use the legacy TLS context, which skips certificate and hostname checks.
+                Use it only if NeuroMorpho.org fails default certificate verification.
+        """
         self.base_url = NEUROMORPHO_API
         self.max_concurrent = max_concurrent
         # Connection limits
@@ -59,13 +73,16 @@ class NeuroMorphoClient:
             max_connections=max_connections,
             max_keepalive_connections=max_concurrent,
         )
-        self.ssl_context = get_neuromorpho_ssl_context()
+        self.verify = tls_verify(insecure)
+        if insecure:
+            logger.warning("TLS certificate verification is off (insecure=True)")
         self.session: httpx.AsyncClient | None = None
 
     async def __aenter__(self) -> Self:
         self.session = httpx.AsyncClient(
             limits=self.limits,
-            verify=self.ssl_context,
+            verify=self.verify,
+            headers={"User-Agent": USER_AGENT},
             timeout=60.0,
             follow_redirects=True,
         )
@@ -356,8 +373,9 @@ def search_and_download(
     query: dict[str, Any],
     output_dir: Path,
     metadata_filename: str = "neuron_metadata.csv",
-    max_concurrent: int = 20,
+    max_concurrent: int = DEFAULT_MAX_CONCURRENT,
     group_by: str | None = None,
+    insecure: bool = False,
 ) -> DownloadSummary:
     """Search for neurons, save their metadata, and download their SWC files.
 
@@ -367,6 +385,7 @@ def search_and_download(
         metadata_filename: Name of the metadata file
         max_concurrent: Maximum concurrent operations
         group_by: Optional comma-separated list of fields to group downloads by
+        insecure: Use the legacy TLS context with no certificate checks
 
     Returns:
         The counts of files written, skipped as already verified, and failed.
@@ -374,7 +393,7 @@ def search_and_download(
     output_dir = Path(output_dir)
 
     async def _run() -> DownloadSummary:
-        async with NeuroMorphoClient(max_concurrent=max_concurrent) as client:
+        async with NeuroMorphoClient(max_concurrent=max_concurrent, insecure=insecure) as client:
             neurons = await client.search_neurons(
                 query=query, output_dir=output_dir, metadata_filename=metadata_filename
             )

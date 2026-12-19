@@ -10,6 +10,7 @@ from rich.console import Console
 from rich.table import Table
 
 from neuromorphopy import NeuroMorphoClient, Query, QueryFields, search_and_download
+from neuromorphopy.api import DEFAULT_MAX_CONCURRENT
 
 from .utils import get_logger, setup_logging
 
@@ -24,9 +25,10 @@ async def _preview_download(
     query_dict: dict[str, Any],
     output_dir: Path,
     metadata_filename: str,
+    insecure: bool = False,
 ) -> None:
     """Async preview function."""
-    async with NeuroMorphoClient() as client:
+    async with NeuroMorphoClient(insecure=insecure) as client:
         try:
             sample, total = await client._fetch_page(query_dict, page=0, size=3)
         except Exception as e:
@@ -50,10 +52,12 @@ async def _preview_download(
         console.print(table)
 
 
-def preview_download(query: dict[str, Any], output_dir: Path, metadata_filename: str) -> None:
+def preview_download(
+    query: dict[str, Any], output_dir: Path, metadata_filename: str, insecure: bool = False
+) -> None:
     """Synchronous wrapper for preview."""
     try:
-        asyncio.run(_preview_download(query, output_dir, metadata_filename))
+        asyncio.run(_preview_download(query, output_dir, metadata_filename, insecure))
     except Exception as err:
         console.print(f"[bold red]Error during preview:[/] {err}")
         raise typer.Exit(code=1) from err
@@ -65,18 +69,23 @@ def fields(
         None,
         help="Show valid values for a specific field",
     ),
+    insecure: bool = typer.Option(
+        False,
+        "--insecure",
+        help="Skip TLS certificate checks (legacy NeuroMorpho.org server settings)",
+    ),
 ) -> None:
     """Explore available query fields and their values."""
     try:
         if field:
-            values = QueryFields.get_values(field)
+            values = QueryFields.get_values(field, insecure=insecure)
             table = Table(title=f"Valid values for {field}")
             table.add_column("Value", style="cyan")
             for value in sorted(values):
                 table.add_row(str(value))
             console.print(table)
         else:
-            fields = QueryFields.get_fields()
+            fields = QueryFields.get_fields(insecure=insecure)
             table = Table(title="Available query fields")
             table.add_column("Available fields for filtering", style="green")
             for f in sorted(fields):
@@ -121,6 +130,11 @@ def preview(
         "-q",
         help="Suppress validation output except errors",
     ),
+    insecure: bool = typer.Option(
+        False,
+        "--insecure",
+        help="Skip TLS certificate checks (legacy NeuroMorpho.org server settings)",
+    ),
 ) -> None:
     """Validate a query file and preview the download without downloading."""
     output_dir = output_dir if output_dir is not None else Path.cwd() / "neurons"
@@ -128,9 +142,9 @@ def preview(
     try:
         if not quiet:
             console.print("[cyan]Validating query...[/cyan]")
-        validate(query_file, quiet=not verbose)
-        query = Query.from_file(query_file)
-        preview_download(query, output_dir, metadata_filename)
+        validate(query_file, quiet=not verbose, insecure=insecure)
+        query = Query.from_file(query_file, insecure=insecure)
+        preview_download(query, output_dir, metadata_filename, insecure=insecure)
 
     except Exception as err:
         if not isinstance(err, typer.Exit):
@@ -161,12 +175,12 @@ def download(
         help="Name for the metadata CSV file",
     ),
     concurrent: int = typer.Option(
-        20,
+        DEFAULT_MAX_CONCURRENT,
         "--concurrent",
         "-c",
-        help="Maximum concurrent downloads",
+        help="Maximum concurrent requests to NeuroMorpho.org",
         min=1,
-        max=50,
+        max=16,
     ),
     verbose: bool = typer.Option(
         False,
@@ -191,15 +205,21 @@ def download(
         "-g",
         help="Organize downloads by fields (comma-separated)",
     ),
+    insecure: bool = typer.Option(
+        False,
+        "--insecure",
+        help="Skip TLS certificate checks (legacy NeuroMorpho.org server settings)",
+    ),
 ) -> None:
     """Search NeuroMorpho.org and download matching neurons based on a query file."""
     output_dir = output_dir if output_dir is not None else Path.cwd() / "neurons"
+    logger = get_logger()
 
     try:
         if not quiet:
             console.print("[cyan]Validating query...[/cyan]")
-        validate(query_file, quiet=not verbose)
-        query = Query.from_file(query_file)
+        validate(query_file, quiet=not verbose, insecure=insecure)
+        query = Query.from_file(query_file, insecure=insecure)
 
         setup_logging(
             verbose=verbose,
@@ -208,7 +228,6 @@ def download(
             output_dir=output_dir,
             query_file=query_file,
         )
-        logger = get_logger()
         logger.debug(f"Loaded query from {query_file}")
 
         logger.info("Starting download...")
@@ -218,8 +237,11 @@ def download(
             metadata_filename=metadata_filename,
             max_concurrent=concurrent,
             group_by=group_by,
+            insecure=insecure,
         )
 
+    except typer.Exit:
+        raise
     except Exception as err:
         logger.error(f"Error: {err}")
         raise typer.Exit(code=1) from err
@@ -252,7 +274,7 @@ def _validate_file_format(query_file: Path, table: Table) -> dict:
     return raw_query
 
 
-def _validate_sort_config(raw_query: dict, table: Table) -> None:
+def _validate_sort_config(raw_query: dict, table: Table, insecure: bool) -> None:
     """Validate sort configuration if present."""
     if "sort" not in raw_query:
         return
@@ -263,29 +285,29 @@ def _validate_sort_config(raw_query: dict, table: Table) -> None:
         raise ValueError("Invalid sort configuration")
 
     sort_field = sort_config["field"]
-    if sort_field not in QueryFields.get_fields():
+    if sort_field not in QueryFields.get_fields(insecure=insecure):
         table.add_row("Sort Config", "✗", f"Invalid sort field: {sort_field}")
         raise ValueError(f"Sort field '{sort_field}' is not a valid field")
 
     table.add_row("Sort Config", "✓", f"Valid sort configuration using field: {sort_field}")
 
 
-def _validate_fields_and_values(filters: dict, table: Table) -> None:
+def _validate_fields_and_values(filters: dict, table: Table, insecure: bool) -> None:
     """Validate all filter fields and their values."""
     invalid_fields = []
     for field, values in filters.items():
-        if field not in QueryFields.get_fields():
+        if field not in QueryFields.get_fields(insecure=insecure):
             invalid_fields.append(f"unknown field {field!r}")
             continue
 
-        valid_values = QueryFields.get_values(field)
+        valid_values = QueryFields.get_values(field, insecure=insecure)
         invalid_values = set(values) - valid_values
         if invalid_values:
             invalid_fields.append(f"{field}: invalid values {invalid_values}")
 
     if invalid_fields:
         table.add_row("Fields & Values", "✗", f"Invalid: {', '.join(invalid_fields)}")
-        raise ValueError("Invalid fields or values found")
+        raise ValueError(f"Invalid fields or values: {'; '.join(invalid_fields)}")
 
     table.add_row("Fields & Values", "✓", "All fields and values are valid")
 
@@ -293,8 +315,12 @@ def _validate_fields_and_values(filters: dict, table: Table) -> None:
 def validate(
     query_file: Path,
     quiet: bool = False,
+    insecure: bool = False,
 ) -> tuple[bool, Table]:
     """Validate a query file's format, fields, and values.
+
+    `quiet` hides the results of a successful validation. A failure always prints them.
+    `insecure` uses the legacy TLS context, with no certificate checks, for the field lookups.
 
     Raises:
         typer.Exit: If validation fails.
@@ -307,9 +333,9 @@ def validate(
 
     try:
         raw_query = _validate_file_format(query_file, table)
-        _validate_sort_config(raw_query, table)
-        _validate_fields_and_values(raw_query["filters"], table)
-        Query.from_file(query_file)
+        _validate_sort_config(raw_query, table, insecure)
+        _validate_fields_and_values(raw_query["filters"], table, insecure)
+        Query.from_file(query_file, insecure=insecure)
 
         if not quiet:
             console.print(table)
@@ -318,9 +344,8 @@ def validate(
         return True, table
 
     except Exception as err:
-        if not quiet:
-            console.print(table)
-            console.print(f"\n[bold red]Validation failed: {err}[/bold red]")
+        console.print(table)
+        console.print(f"\n[bold red]Validation failed: {err}[/bold red]")
         # Ensure the original error is re-raised correctly, wrapped in typer.Exit if needed
         if isinstance(err, typer.Exit):
             raise
