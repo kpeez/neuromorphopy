@@ -11,14 +11,19 @@ install:
   @echo "🛠️ Installing developer tools..."
   @uv run prek install
 
-# run code quality tools
+# run code quality tools without changing files
 check:
   @echo "🧹 Formatting code: Running ruff format (check)"
-  @uv run ruff format
+  @uv run ruff format --check
   @echo "⚡️ Linting code: Running ruff check"
   @uv run ruff check .
   @echo "🔎 Type checking: Running ty"
   @uv run ty check .
+
+# apply ruff formatting and autofixes
+fix:
+  @uv run ruff format
+  @uv run ruff check --fix .
 
 # run pytest
 test:

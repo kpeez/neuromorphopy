@@ -69,7 +69,7 @@ print(brain_regions)
 reference = QueryFields.describe()
 ```
 
-Invalid fields or values will raise a ValueError with helpful messages:
+Invalid fields or values, in code or in a query file, raise a ValueError with helpful messages. A query file accepts only the `filters` and `sort` keys, and `sort` accepts only `field` and `ascending`:
 
 ```python
 # This will raise an error with valid options

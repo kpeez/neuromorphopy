@@ -1,3 +1,4 @@
+import httpx
 import pytest
 
 
@@ -8,7 +9,7 @@ def sample_query_dict():
             "species": ["mouse", "rat"],
             "brain_region": ["neocortex"],
         },
-        "sort": {"field": "brain_region", "order": "ascending"},
+        "sort": {"field": "brain_region", "ascending": False},
     }
 
 
@@ -40,8 +41,44 @@ def mock_api_fields(mocker):
                 "brain_region": ["neocortex", "hippocampus"],
                 "cell_type": ["pyramidal"],
             }
-            mock_response.json.return_value = {"fields": values.get(field, [])}
+            field_values = values.get(field, [])
+            mock_response.json.return_value = {
+                "fields": field_values,
+                "page": {"totalPages": 1, "totalElements": len(field_values), "number": 0},
+            }
         return mock_response
 
     mock_get.side_effect = side_effect
     return mock_get
+
+
+@pytest.fixture
+def mock_transport(mocker):
+    """Route every NeuroMorphoClient request to a handler instead of the network.
+
+    Call the fixture with a handler `(httpx.Request) -> httpx.Response`. It returns the list of
+    requests that the client sent.
+    """
+    real_async_client = httpx.AsyncClient
+
+    def install(handler):
+        requests: list[httpx.Request] = []
+
+        def record(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return handler(request)
+
+        transport = httpx.MockTransport(record)
+        mocker.patch(
+            "neuromorphopy.api.httpx.AsyncClient",
+            side_effect=lambda **kwargs: real_async_client(transport=transport, **kwargs),
+        )
+        return requests
+
+    return install
+
+
+@pytest.fixture(autouse=True)
+def no_retry_delay(monkeypatch):
+    """Retry at once in tests."""
+    monkeypatch.setattr("neuromorphopy.api.RETRY_BASE_DELAY", 0.0)

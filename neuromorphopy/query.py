@@ -5,10 +5,13 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .exceptions import ApiError, ValidationError
 from .utils import NEUROMORPHO_API, request_url_get
+
+# The field-values endpoint accepts at least 1,000 values per page; brain_region has 1,261.
+FIELD_VALUES_PAGE_SIZE = 1000
 
 
 class Query:
@@ -33,6 +36,10 @@ class Query:
             raise ValueError("Config file must be JSON or YAML")
 
         config = QueryConfig.model_validate(data)
+        for field, values in config.filters.items():
+            config.validate_field(field, values)
+        if config.sort and config.sort.field not in QueryFields.get_fields():
+            raise ValueError(f"Invalid sort field: {config.sort.field}")
         builder = cls()
         builder._config = config
         return builder.build()
@@ -84,11 +91,23 @@ class QueryFields:
         if field not in cls.get_fields():
             raise ValidationError(f"Invalid field: {field}")
 
+        values: list[str] = []
         try:
-            response = request_url_get(f"{NEUROMORPHO_API}/neuron/fields/{field}")
-            return set(response.json()["fields"])
+            page, total_pages = 0, 1
+            while page < total_pages:
+                data = request_url_get(
+                    f"{NEUROMORPHO_API}/neuron/fields/{field}",
+                    params={"page": page, "size": FIELD_VALUES_PAGE_SIZE},
+                ).json()
+                values.extend(data["fields"])
+                total_pages = data["page"]["totalPages"]
+                page += 1
+            total = data["page"]["totalElements"]
         except Exception as err:
             raise ApiError(f"Failed to fetch values for field {field}: {err!s}") from err
+        if len(values) != total:
+            raise ApiError(f"Got {len(values)} values for field {field}, expected {total}")
+        return set(values)
 
     @classmethod
     def describe(cls) -> dict[str, set[str]]:
@@ -102,8 +121,11 @@ class QueryFilter:
     values: list[str]
 
 
-@dataclass
-class QuerySort:
+class QuerySort(BaseModel):
+    """Sort order. Query files use `sort: {field: <field>, ascending: true|false}`."""
+
+    model_config = ConfigDict(extra="forbid")
+
     field: str
     ascending: bool = True
 
@@ -115,22 +137,10 @@ class QuerySort:
 class QueryConfig(BaseModel):
     """Query configuration with validation."""
 
+    model_config = ConfigDict(extra="forbid")
+
     filters: dict[str, list[str]] = Field(default_factory=dict)
     sort: QuerySort | None = None
-
-    @classmethod
-    @lru_cache(maxsize=1)
-    def get_valid_fields(cls) -> set[str]:
-        """Get all valid fields from NeuroMorpho API."""
-        response = request_url_get(f"{NEUROMORPHO_API}/neuron/fields")
-        return set(response.json()["Neuron Fields"])
-
-    @classmethod
-    @lru_cache(maxsize=100)
-    def get_field_values(cls, field: str) -> set[str]:
-        """Get valid values for a specific field."""
-        response = request_url_get(f"{NEUROMORPHO_API}/neuron/fields/{field}")
-        return set(response.json()["fields"])
 
     @staticmethod
     def validate_field(field: str, values: list[str]) -> None:

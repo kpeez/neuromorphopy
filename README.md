@@ -66,7 +66,7 @@ filters:
   cell_type: ["pyramidal"]
 sort:
   field: "brain_region"
-  order: "ascending"
+  ascending: true # optional, defaults to true
 ```
 
 ### 2. Run Commands

@@ -27,30 +27,11 @@ async def _preview_download(
 ) -> None:
     """Async preview function."""
     async with NeuroMorphoClient() as client:
-        # get endpoint, total count, and query string using the shared helper
         try:
-            endpoint, total, query_str = await client._get_search_details(query_dict)
+            sample, total = await client._fetch_page(query_dict, page=0, size=3)
         except Exception as e:
             console.print(f"[bold red]Error fetching total count during preview:[/] {e}")
             raise
-
-        params_sample: dict[str, Any] = {"page": 0, "size": 3}
-        if query_str is not None:
-            params_sample["q"] = query_str
-
-        # add sort parameter if it exists in the original query
-        sort_info = query_dict.get("_sort")
-        if isinstance(sort_info, dict) and "field" in sort_info and "order" in sort_info:
-            params_sample["sort"] = f"{sort_info['field']},{sort_info['order']}"
-
-        try:
-            response = await client.client.get(endpoint, params=params_sample)
-            response.raise_for_status()
-            data = response.json()
-            sample = data.get("_embedded", {}).get("neuronResources", [])
-        except Exception as e:  # noqa: BLE001 - sample fetch is best-effort for the preview
-            console.print(f"[bold red]Error fetching sample during preview:[/] {e}")
-            sample = []  # Set sample to empty list on error
 
         table = Table(title="Download Preview")
         table.add_column("Property", style="cyan")
@@ -282,12 +263,13 @@ def _validate_sort_config(raw_query: dict, table: Table) -> None:
     table.add_row("Sort Config", "✓", f"Valid sort configuration using field: {sort_field}")
 
 
-def _validate_fields_and_values(query: dict, table: Table) -> None:
-    """Validate all fields and their values."""
+def _validate_fields_and_values(filters: dict, table: Table) -> None:
+    """Validate all filter fields and their values."""
     invalid_fields = []
-    for field, values in query.items():
+    for field, values in filters.items():
         if field not in QueryFields.get_fields():
-            continue  # Skip non-field keys like sort configuration
+            invalid_fields.append(f"unknown field {field!r}")
+            continue
 
         valid_values = QueryFields.get_values(field)
         invalid_values = set(values) - valid_values
@@ -319,9 +301,8 @@ def validate(
     try:
         raw_query = _validate_file_format(query_file, table)
         _validate_sort_config(raw_query, table)
-
-        query = Query.from_file(query_file)
-        _validate_fields_and_values(query, table)
+        _validate_fields_and_values(raw_query["filters"], table)
+        Query.from_file(query_file)
 
         if not quiet:
             console.print(table)
