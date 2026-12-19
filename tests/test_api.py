@@ -207,3 +207,41 @@ def test_search_and_download_raises_when_count_request_fails(mock_transport, tmp
 
     with pytest.raises(ApiError):
         search_and_download({"species": ["mouse"]}, tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_search_retries_http_429(mock_transport):
+    """A rate-limit reply is transient, so the client retries it instead of raising."""
+    serve = _search_handler(total=3)
+    replies = [httpx.Response(429, text="Too Many Requests")]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return replies.pop(0) if replies else serve(request)
+
+    requests = mock_transport(handler)
+
+    async with NeuroMorphoClient() as client:
+        neurons = await client.search_neurons({"species": ["mouse"]}, show_progress=False)
+
+    assert [n["neuron_name"] for n in neurons] == ["n0", "n1", "n2"]
+    assert len(requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_search_rejects_total_that_changes_between_pages(mock_transport):
+    """Records added or removed mid-search shift the pages, so the rows can be wrong."""
+    serve = _search_handler(total=1000)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        response = serve(request)
+        if request.url.params["page"] == "1":
+            data = response.json()
+            data["page"]["totalElements"] = 1001
+            return httpx.Response(200, json=data)
+        return response
+
+    mock_transport(handler)
+
+    async with NeuroMorphoClient() as client:
+        with pytest.raises(ApiError, match="match count changed from 1000 to 1001"):
+            await client.search_neurons({"species": ["mouse"]}, show_progress=False)
