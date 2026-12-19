@@ -5,8 +5,8 @@ from .api_utils import (
     NEUROMORPHO_API,
     NEURON_INFO,
     clean_metadata_columns,
-    generate_grouped_path,
     get_neuromorpho_ssl_context,
+    group_path_parts,
     request_url_get,
 )
 from .logging import get_logger, setup_logging

@@ -20,7 +20,6 @@ Note:
 """
 
 import ssl
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -80,23 +79,19 @@ def clean_metadata_columns(metadata: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def generate_grouped_path(base_dir: Path, neuron_data: dict[str, Any], group_by: str) -> Path:
-    """Generate a grouped directory path based on neuron metadata.
+def group_path_parts(neuron_data: dict[str, Any], group_by: str) -> list[str]:
+    """Return the folder names that group a neuron's file by metadata fields.
 
     Args:
-        base_dir: Base directory for the grouped structure
         neuron_data: Dictionary containing neuron metadata
         group_by: Comma-separated list of fields to group by
 
     Returns:
-        Path object representing the grouped directory structure
+        One folder name for each field that the neuron has, in `group_by` order
     """
-    path_parts: list[Path] = [base_dir]
+    parts: list[str] = []
     for field in group_by.split(","):
         field = field.strip()
         if field in neuron_data:
-            # sanitize the field value for filesystem use
-            safe_value = str(neuron_data[field]).replace("/", "_").replace("\\", "_")
-            path_parts.append(Path(safe_value))
-
-    return Path(*path_parts)
+            parts.append(str(neuron_data[field]).replace("/", "_").replace("\\", "_"))
+    return parts

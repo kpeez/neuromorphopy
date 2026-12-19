@@ -6,7 +6,7 @@ from typer.testing import CliRunner
 
 from neuromorphopy.api import NeuroMorphoClient
 from neuromorphopy.cli import app
-from neuromorphopy.io.download import MANIFEST_FILENAME, check_swc, swc_url
+from neuromorphopy.io.download import MANIFEST_FILENAME, check_swc, safe_path, swc_url
 
 # Not UTF-8 (0xe9) and CRLF line ends: decoding and re-encoding the text changes these bytes.
 SWC_BYTES = b"# caf\xe9 note\r\n1 1 0.0 0.0 0.0 1.0 -1\r\n2 3 1.0 1.0 1.0 0.5 1\r\n"
@@ -179,3 +179,44 @@ def test_cli_download_exits_nonzero_when_a_download_fails(tmp_path, mock_transpo
     assert result.exit_code == 1
     assert "Wrote 1 files" in result.output
     assert "failed 1" in result.output
+
+
+@pytest.mark.asyncio
+async def test_download_never_writes_outside_the_output_dir(mock_transport, tmp_path):
+    """Server-supplied names and group values went into the path unchecked."""
+    output_dir = tmp_path / "a" / "out"
+    requests = mock_transport(lambda request: httpx.Response(200, content=SWC_BYTES))
+    neurons = [
+        {"neuron_name": "../escape", "archive": "X"},
+        {"neuron_name": "../../../escape", "archive": "X"},
+        {"neuron_name": str(tmp_path / "absolute"), "archive": "X"},
+        {"neuron_name": "ok", "archive": ".."},
+    ]
+
+    summary = await _download(neurons, output_dir, group_by="archive")
+
+    assert (summary.written, summary.failed) == (0, 4)
+    assert requests == []
+    written = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
+    assert written == ["a/out/download_manifest.csv"]
+    rows = _manifest(output_dir)
+    assert len(rows) == 4
+    for row in rows.values():
+        assert row["ok"] == "False"
+        assert row["error"].startswith("not written: unsafe path component")
+
+
+@pytest.mark.parametrize(
+    "name", ["D'Angelo_cell", "cell (1)+[2]", "WT-9", "a..b", "...", "name with space"]
+)
+def test_safe_path_accepts_real_neuron_names(tmp_path, name):
+    assert safe_path(tmp_path, "Allen Cell Types", f"{name}.swc").parent.name == "Allen Cell Types"
+
+
+def test_safe_path_rejects_a_symlink_that_leaves_the_base(tmp_path):
+    base = tmp_path / "downloads"
+    base.mkdir()
+    (base / "link").symlink_to(tmp_path)
+
+    with pytest.raises(ValueError, match="outside"):
+        safe_path(base, "link", "a.swc")

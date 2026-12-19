@@ -5,7 +5,7 @@ import hashlib
 import os
 import re
 import urllib.parse
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from neuromorphopy.utils import NEUROMORPHO
@@ -63,6 +63,25 @@ def check_swc(body: bytes) -> tuple[bool, int, int]:
         if len(fields) < 7 or not all(_NUMBER.match(field) for field in fields[:7]):
             bad_lines += 1
     return data_lines > 0, data_lines, bad_lines
+
+
+def safe_path(base_dir: Path, *parts: str) -> Path:
+    """Join path parts under `base_dir`, or raise ValueError if the result could leave it.
+
+    Each part comes from server metadata (a neuron name or a `--group-by` value), so each must
+    be one plain path component: not empty, `.` or `..`, and with no `/`, `\\`, NUL, or drive.
+    """
+    for part in parts:
+        if (
+            part in ("", ".", "..")
+            or any(char in part for char in "/\\\0")
+            or PureWindowsPath(part).drive
+        ):
+            raise ValueError(f"unsafe path component {part!r}")
+    path = base_dir.joinpath(*parts)
+    if not path.resolve().is_relative_to(base_dir.resolve()):
+        raise ValueError(f"path {path} is outside {base_dir}")
+    return path
 
 
 def write_atomic(path: Path, data: bytes) -> None:

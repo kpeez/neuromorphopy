@@ -1,12 +1,10 @@
-from pathlib import Path
-
 import httpx
 import pandas as pd
 import pytest
 
 from neuromorphopy.utils.api_utils import (
     clean_metadata_columns,
-    generate_grouped_path,
+    group_path_parts,
     request_url_get,
 )
 
@@ -28,21 +26,12 @@ def test_clean_metadata_columns():
     assert cleaned["species"].iloc[0] == "mouse_rat"  # lower, replace " " with "_"
 
 
-def test_generate_grouped_path():
-    base = Path("/data")
+def test_group_path_parts():
     neuron = {"species": "mouse", "archive": "Allen/Institute"}
 
-    # Simple group
-    path = generate_grouped_path(base, neuron, "species")
-    assert path == base / "mouse"
-
-    # Sanitization
-    path = generate_grouped_path(base, neuron, "archive")
-    assert path == base / "Allen_Institute"
-
-    # Multiple levels
-    path = generate_grouped_path(base, neuron, "species,archive")
-    assert path == base / "mouse" / "Allen_Institute"
+    assert group_path_parts(neuron, "species") == ["mouse"]
+    assert group_path_parts(neuron, "archive") == ["Allen_Institute"]
+    assert group_path_parts(neuron, "species,archive") == ["mouse", "Allen_Institute"]
 
 
 def test_request_url_get_error(mocker):

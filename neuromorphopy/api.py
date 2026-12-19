@@ -12,13 +12,20 @@ import pandas as pd
 from tqdm.asyncio import tqdm
 
 from .exceptions import ApiError
-from .io.download import MANIFEST_FILENAME, DownloadManifest, check_swc, swc_url, write_atomic
+from .io.download import (
+    MANIFEST_FILENAME,
+    DownloadManifest,
+    check_swc,
+    safe_path,
+    swc_url,
+    write_atomic,
+)
 from .utils import (
     NEUROMORPHO_API,
     clean_metadata_columns,
-    generate_grouped_path,
     get_logger,
     get_neuromorpho_ssl_context,
+    group_path_parts,
 )
 
 logger = get_logger()
@@ -309,19 +316,20 @@ class NeuroMorphoClient:
 
         async def download_one(neuron: dict[str, Any]) -> None:
             name = neuron["neuron_name"]
-            target_dir = (
-                generate_grouped_path(downloads_dir, neuron, group_by)
-                if group_by
-                else downloads_dir
-            )
-            path = target_dir / f"{name}.swc"
-            relative_path = path.relative_to(output_dir).as_posix()
-            if manifest.is_verified(name, path, relative_path):
-                counts["skipped"] += 1
-                return
-            async with download_semaphore:
-                row = await self._fetch_swc(neuron, path)
-            row["path"] = relative_path
+            groups = group_path_parts(neuron, group_by) if group_by else []
+            try:
+                path = safe_path(downloads_dir, *groups, f"{name}.swc")
+            except ValueError as e:
+                row = {"neuron_id": neuron.get("neuron_id"), "neuron_name": name, "ok": False}
+                row.update(archive=neuron.get("archive"), attempts=0, error=f"not written: {e}")
+            else:
+                relative_path = path.relative_to(output_dir).as_posix()
+                if manifest.is_verified(name, path, relative_path):
+                    counts["skipped"] += 1
+                    return
+                async with download_semaphore:
+                    row = await self._fetch_swc(neuron, path)
+                row["path"] = relative_path
             manifest.append(row)
             if row["ok"]:
                 counts["written"] += 1
