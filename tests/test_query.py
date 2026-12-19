@@ -19,7 +19,7 @@ def test_query_from_yaml_file(tmp_path, sample_query_dict):
     expected = sample_query_dict["filters"].copy()
     expected["_sort"] = {
         "field": sample_query_dict["sort"]["field"],
-        "order": "asc",  # QuerySort logic converts boolean/string to "asc"/"desc"
+        "order": "desc",
     }
 
     assert query == expected
@@ -54,5 +54,52 @@ def test_validate_invalid_sort_field(tmp_path):
         )
 
     # validate() catches ValueError and raises typer.Exit
+    with pytest.raises(typer.Exit):
+        validate(query_file, quiet=True)
+
+
+def _write_yaml(path, data):
+    path.write_text(yaml.safe_dump(data))
+    return path
+
+
+def test_query_from_file_rejects_unknown_field(tmp_path):
+    query_file = _write_yaml(tmp_path / "q.yaml", {"filters": {"speceis": ["mouse"]}})
+
+    with pytest.raises(ValueError, match="speceis"):
+        Query.from_file(query_file)
+
+
+def test_query_from_file_rejects_invalid_value(tmp_path):
+    query_file = _write_yaml(tmp_path / "q.yaml", {"filters": {"species": ["mouse", "dragon"]}})
+
+    with pytest.raises(ValueError, match="dragon"):
+        Query.from_file(query_file)
+
+
+def test_query_from_file_rejects_unknown_sort_key(tmp_path):
+    """`order: desc` was dropped without an error, so results came back ascending."""
+    query_file = _write_yaml(
+        tmp_path / "q.yaml",
+        {"filters": {"species": ["mouse"]}, "sort": {"field": "species", "order": "desc"}},
+    )
+
+    with pytest.raises(ValueError, match="order"):
+        Query.from_file(query_file)
+
+
+def test_query_from_file_rejects_invalid_sort_field(tmp_path):
+    query_file = _write_yaml(
+        tmp_path / "q.yaml",
+        {"filters": {"species": ["mouse"]}, "sort": {"field": "INVALID_FIELD"}},
+    )
+
+    with pytest.raises(ValueError, match="INVALID_FIELD"):
+        Query.from_file(query_file)
+
+
+def test_validate_rejects_unknown_field(tmp_path):
+    query_file = _write_yaml(tmp_path / "q.yaml", {"filters": {"speceis": ["mouse"]}})
+
     with pytest.raises(typer.Exit):
         validate(query_file, quiet=True)

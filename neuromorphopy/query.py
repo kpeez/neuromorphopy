@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .exceptions import ApiError, ValidationError
 from .utils import NEUROMORPHO_API, request_url_get
@@ -33,6 +33,10 @@ class Query:
             raise ValueError("Config file must be JSON or YAML")
 
         config = QueryConfig.model_validate(data)
+        for field, values in config.filters.items():
+            config.validate_field(field, values)
+        if config.sort and config.sort.field not in QueryFields.get_fields():
+            raise ValueError(f"Invalid sort field: {config.sort.field}")
         builder = cls()
         builder._config = config
         return builder.build()
@@ -102,8 +106,11 @@ class QueryFilter:
     values: list[str]
 
 
-@dataclass
-class QuerySort:
+class QuerySort(BaseModel):
+    """Sort order. Query files use `sort: {field: <field>, ascending: true|false}`."""
+
+    model_config = ConfigDict(extra="forbid")
+
     field: str
     ascending: bool = True
 
@@ -114,6 +121,8 @@ class QuerySort:
 
 class QueryConfig(BaseModel):
     """Query configuration with validation."""
+
+    model_config = ConfigDict(extra="forbid")
 
     filters: dict[str, list[str]] = Field(default_factory=dict)
     sort: QuerySort | None = None

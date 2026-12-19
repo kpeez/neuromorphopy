@@ -8,7 +8,7 @@ def sample_query_dict():
             "species": ["mouse", "rat"],
             "brain_region": ["neocortex"],
         },
-        "sort": {"field": "brain_region", "order": "ascending"},
+        "sort": {"field": "brain_region", "ascending": False},
     }
 
 

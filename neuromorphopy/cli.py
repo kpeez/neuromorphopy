@@ -282,12 +282,13 @@ def _validate_sort_config(raw_query: dict, table: Table) -> None:
     table.add_row("Sort Config", "✓", f"Valid sort configuration using field: {sort_field}")
 
 
-def _validate_fields_and_values(query: dict, table: Table) -> None:
-    """Validate all fields and their values."""
+def _validate_fields_and_values(filters: dict, table: Table) -> None:
+    """Validate all filter fields and their values."""
     invalid_fields = []
-    for field, values in query.items():
+    for field, values in filters.items():
         if field not in QueryFields.get_fields():
-            continue  # Skip non-field keys like sort configuration
+            invalid_fields.append(f"unknown field {field!r}")
+            continue
 
         valid_values = QueryFields.get_values(field)
         invalid_values = set(values) - valid_values
@@ -319,9 +320,8 @@ def validate(
     try:
         raw_query = _validate_file_format(query_file, table)
         _validate_sort_config(raw_query, table)
-
-        query = Query.from_file(query_file)
-        _validate_fields_and_values(query, table)
+        _validate_fields_and_values(raw_query["filters"], table)
+        Query.from_file(query_file)
 
         if not quiet:
             console.print(table)
