@@ -225,24 +225,18 @@ class NeuroMorphoClient:
 
         return neurons
 
-    async def _fetch_swc(self, neuron: dict[str, Any], path: Path) -> dict[str, Any]:
-        """Download one neuron's SWC file to `path` and return its manifest row.
+    async def _fetch_swc(self, row: dict[str, Any], path: Path) -> None:
+        """Download one neuron's SWC file to `path` and record the outcome in its manifest row.
 
         Retries timeouts, connection errors, HTTP 429 and 5xx, and HTTP 200 bodies that are not
-        SWC text. Records HTTP 404 and other client errors without a retry.
+        SWC text. Records HTTP 404 and other client errors without a retry. Other errors raise,
+        and the row keeps the attempts made until then.
         """
-        name = neuron["neuron_name"]
-        row: dict[str, Any] = {
-            "neuron_id": neuron.get("neuron_id"),
-            "neuron_name": name,
-            "archive": neuron.get("archive"),
-            "attempts": 0,
-            "ok": False,
-        }
-        if not neuron.get("archive"):
+        name = row["neuron_name"]
+        if not row["archive"]:
             row["error"] = "no archive in the neuron metadata, so the file URL is unknown"
-            return row
-        url = row["url"] = swc_url(neuron["archive"], name)
+            return
+        url = row["url"] = swc_url(row["archive"], name)
         for attempt in range(1, MAX_ATTEMPTS + 1):
             row["attempts"] = attempt
             row["utc_fetched"] = datetime.now(UTC).isoformat(timespec="seconds")
@@ -266,20 +260,19 @@ class NeuroMorphoClient:
                             sha256=hashlib.sha256(body).hexdigest(),
                             ok=True,
                         )
-                        return row
+                        return
                     row["error"] = "HTTP 200 but the body is not SWC text (no SWC data line)"
                 elif response.status_code == 429 or response.status_code >= 500:
                     row["error"] = f"HTTP {response.status_code}"
                 else:
                     row["error"] = f"HTTP {response.status_code}"
-                    return row
+                    return
             if attempt < MAX_ATTEMPTS:
                 delay = random.uniform(0, min(RETRY_MAX_DELAY, RETRY_BASE_DELAY * 2**attempt))
                 logger.warning(
                     f"{name}: attempt {attempt} failed ({row['error']}); retry in {delay:.1f}s"
                 )
                 await asyncio.sleep(delay)
-        return row
 
     async def download_neurons(
         self,
@@ -316,24 +309,34 @@ class NeuroMorphoClient:
 
         async def download_one(neuron: dict[str, Any]) -> None:
             name = neuron["neuron_name"]
-            groups = group_path_parts(neuron, group_by) if group_by else []
+            row: dict[str, Any] = {
+                "neuron_id": neuron.get("neuron_id"),
+                "neuron_name": name,
+                "archive": neuron.get("archive"),
+                "attempts": 0,
+                "ok": False,
+            }
             try:
+                groups = group_path_parts(neuron, group_by) if group_by else []
                 path = safe_path(downloads_dir, *groups, f"{name}.swc")
             except ValueError as e:
-                row = {"neuron_id": neuron.get("neuron_id"), "neuron_name": name, "ok": False}
-                row.update(archive=neuron.get("archive"), attempts=0, error=f"not written: {e}")
+                row["error"] = f"not written: {e}"
             else:
-                relative_path = path.relative_to(output_dir).as_posix()
-                if manifest.is_verified(name, path, relative_path):
-                    counts["skipped"] += 1
-                    return
-                async with download_semaphore:
-                    row = await self._fetch_swc(neuron, path)
-                row["path"] = relative_path
+                row["path"] = path.relative_to(output_dir).as_posix()
+                # One neuron's error (a bad body, a full disk) must not end the run and lose the
+                # other rows. Exception excludes KeyboardInterrupt and CancelledError.
+                try:
+                    if manifest.is_verified(name, path, row["path"]):
+                        counts["skipped"] += 1
+                        return
+                    async with download_semaphore:
+                        await self._fetch_swc(row, path)
+                except Exception as e:  # noqa: BLE001
+                    row.update(ok=False, error=f"{type(e).__name__}: {e}")
             manifest.append(row)
             if row["ok"]:
                 counts["written"] += 1
-                logger.debug(f"Downloaded {name} to {path}")
+                logger.debug(f"Downloaded {name} to {row['path']}")
             else:
                 counts["failed"] += 1
                 logger.error(f"Failed to download {name}: {row['error']}")

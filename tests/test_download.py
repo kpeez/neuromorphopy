@@ -242,6 +242,52 @@ def test_safe_path_rejects_a_symlink_that_leaves_the_base(tmp_path):
         safe_path(base, "link", "a.swc")
 
 
+@pytest.mark.asyncio
+async def test_download_retries_http_429(mock_transport, tmp_path):
+    responses = [httpx.Response(429), httpx.Response(200, content=SWC_BYTES)]
+    requests = mock_transport(lambda request: responses.pop(0))
+
+    summary = await _download([{"neuron_name": "a", "archive": "X"}], tmp_path)
+
+    assert len(requests) == 2
+    assert summary.written == 1
+    assert _manifest(tmp_path)["a"]["attempts"] == "2"
+
+
+@pytest.mark.asyncio
+async def test_one_neuron_error_does_not_end_the_run(mock_transport, mocker, tmp_path):
+    """A broken gzip body or a failed disk write ended the run and lost the other rows."""
+
+    def handler(request):
+        if "broken_gzip" in request.url.path:
+            return httpx.Response(
+                200, stream=httpx.ByteStream(b"not gzip"), headers={"Content-Encoding": "gzip"}
+            )
+        return httpx.Response(200, content=SWC_BYTES)
+
+    mock_transport(handler)
+
+    def write_or_fail(path, data):
+        if path.name == "disk_full.swc":
+            raise OSError(28, "No space left on device")
+        write_atomic(path, data)
+
+    mocker.patch("neuromorphopy.api.write_atomic", side_effect=write_or_fail)
+    names = ["broken_gzip", "disk_full", "c", "d", "e"]
+
+    summary = await _download([{"neuron_name": n, "archive": "X"} for n in names], tmp_path)
+
+    assert (summary.written, summary.skipped, summary.failed) == (3, 0, 2)
+    rows = _manifest(tmp_path)
+    assert sorted(rows) == sorted(names)
+    assert rows["broken_gzip"]["ok"] == "False"
+    assert rows["broken_gzip"]["error"].startswith("DecodingError: ")
+    assert rows["disk_full"]["ok"] == "False"
+    assert rows["disk_full"]["error"] == "OSError: [Errno 28] No space left on device"
+    assert rows["disk_full"]["path"] == "downloads/disk_full.swc"
+    assert {rows[n]["ok"] for n in ("c", "d", "e")} == {"True"}
+
+
 def test_write_atomic_failure_keeps_the_old_file_and_leaves_no_temp_file(mocker, tmp_path):
     path = tmp_path / "a.swc"
     path.write_bytes(b"old")
