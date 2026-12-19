@@ -158,6 +158,16 @@ def test_insecure_cli_command_does_not_leak_into_later_lookups(tls_log):
     assert tls_log["sync"][-1] is True
 
 
+@pytest.mark.parametrize("insecure", [False, True])
+def test_describe_passes_insecure_to_every_lookup(tls_log, insecure):
+    described = QueryFields.describe(insecure=insecure)
+
+    assert described == {"species": {"mouse", "rat"}, "brain_region": {"neocortex"}}
+    for verify in tls_log["sync"]:
+        assert _is_insecure(verify) if insecure else verify is True
+    assert len(tls_log["sync"]) == 3  # the field list, then the values of each field
+
+
 def test_library_insecure_reaches_query_validation(tls_log, tmp_path):
     """`insecure=True` reached only the async client, never the query field lookups."""
     query_file = tmp_path / "query.yaml"
