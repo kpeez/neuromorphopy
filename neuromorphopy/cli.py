@@ -194,6 +194,7 @@ def download(
 ) -> None:
     """Search NeuroMorpho.org and download matching neurons based on a query file."""
     output_dir = output_dir if output_dir is not None else Path.cwd() / "neurons"
+    logger = get_logger()
 
     try:
         if not quiet:
@@ -208,7 +209,6 @@ def download(
             output_dir=output_dir,
             query_file=query_file,
         )
-        logger = get_logger()
         logger.debug(f"Loaded query from {query_file}")
 
         logger.info("Starting download...")
@@ -220,6 +220,8 @@ def download(
             group_by=group_by,
         )
 
+    except typer.Exit:
+        raise
     except Exception as err:
         logger.error(f"Error: {err}")
         raise typer.Exit(code=1) from err
@@ -285,7 +287,7 @@ def _validate_fields_and_values(filters: dict, table: Table) -> None:
 
     if invalid_fields:
         table.add_row("Fields & Values", "✗", f"Invalid: {', '.join(invalid_fields)}")
-        raise ValueError("Invalid fields or values found")
+        raise ValueError(f"Invalid fields or values: {'; '.join(invalid_fields)}")
 
     table.add_row("Fields & Values", "✓", "All fields and values are valid")
 
@@ -295,6 +297,8 @@ def validate(
     quiet: bool = False,
 ) -> tuple[bool, Table]:
     """Validate a query file's format, fields, and values.
+
+    `quiet` hides the results of a successful validation. A failure always prints them.
 
     Raises:
         typer.Exit: If validation fails.
@@ -318,9 +322,8 @@ def validate(
         return True, table
 
     except Exception as err:
-        if not quiet:
-            console.print(table)
-            console.print(f"\n[bold red]Validation failed: {err}[/bold red]")
+        console.print(table)
+        console.print(f"\n[bold red]Validation failed: {err}[/bold red]")
         # Ensure the original error is re-raised correctly, wrapped in typer.Exit if needed
         if isinstance(err, typer.Exit):
             raise

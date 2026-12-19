@@ -81,3 +81,15 @@ def test_download_exits_nonzero_when_count_request_fails(tmp_path, mock_transpor
 
     assert result.exit_code == 1
     assert "Downloaded 0" not in result.output
+
+
+def test_download_with_invalid_query_exits_1_with_the_reason(tmp_path):
+    """A validation failure raised UnboundLocalError: logger was bound after validate()."""
+    query_file = tmp_path / "query.yaml"
+    query_file.write_text(yaml.safe_dump({"filters": {"speceis": ["mouse"]}}))
+
+    result = runner.invoke(app, ["download", str(query_file), "-o", str(tmp_path / "out")])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "speceis" in result.output
