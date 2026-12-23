@@ -1,0 +1,78 @@
+#!/bin/sh
+# Release the version in pyproject.toml: check, build, tag, PyPI, GitHub release.
+# The default is a dry run. It writes only in build/release and the uv and prek caches.
+# --publish does the release.
+# docs/development/releasing.md says how to finish a release that stopped part way.
+set -eu
+
+case ${1-} in
+  '') publish= ;;
+  --publish) publish=1 ;;
+  *) echo "usage: scripts/release [--publish]" >&2; exit 2 ;;
+esac
+cd "$(dirname "$0")/.."
+
+# Keep the token away from the checks and the build.
+token=${UV_PUBLISH_TOKEN-}
+unset UV_PUBLISH_TOKEN
+
+status=0
+refuse() {
+  echo "release: refused: $1" >&2
+  status=1
+  [ -z "$publish" ] || exit 1 # a dry run goes on, to show the rest
+}
+
+commit=$(git rev-parse HEAD)
+version=$(uv version --short)
+tag=v$version
+echo "release: $tag at $commit"
+
+[ -z "$(git status --porcelain)" ] || refuse "the working tree is not clean"
+refs=$(git ls-remote origin refs/heads/main "refs/tags/$tag")
+case $refs in
+  *"$commit	refs/heads/main"*) ;;
+  *) refuse "HEAD is not origin/main" ;;
+esac
+case $refs in *refs/tags/*) refuse "origin already has the tag $tag" ;; esac
+if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+  refuse "this clone already has the tag $tag"
+fi
+code=$(curl -sS -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/neuromorphopy/$version/json")
+case $code in
+  404) ;;
+  200) refuse "PyPI already has $version" ;;
+  *) refuse "PyPI answered $code, so it is not known if it has $version" ;;
+esac
+if [ -n "$publish" ]; then
+  [ -n "$token" ] || refuse "UV_PUBLISH_TOKEN is not set"
+  gh auth status --hostname github.com >/dev/null 2>&1 || refuse "gh is not logged in"
+fi
+
+# Check and build fresh clones, so that ignored files here cannot change the result.
+out=build/release
+rm -rf "$out/check" "$out/source" "$out/dist"
+git clone --quiet . "$out/check"
+REPO_CHECKS_CACHE=$PWD/$out/cache "$out/check/.githooks/check" merge
+git clone --quiet . "$out/source"
+uv build --quiet --python 3.14 --out-dir "$out/dist" "$out/source"
+
+# Without --publish, or after a step fails, print the steps and do not run them.
+step() {
+  echo "+ $*"
+  [ -n "$publish" ] || return 0
+  "$@" || {
+    publish=
+    status=1
+    echo "release: that step failed. It and these steps are not done:" >&2
+  }
+}
+
+[ -n "$publish" ] || echo "release: dry run. --publish does these steps:"
+step git tag -a "$tag" -m "$tag" "$commit"
+step git push origin "refs/tags/$tag"
+[ -z "$publish" ] || export UV_PUBLISH_TOKEN="$token"
+step uv publish "$out"/dist/*
+step gh release create "$tag" --repo kpeez/neuromorphopy --verify-tag \
+  --title "$tag" --generate-notes "$out"/dist/*
+exit $status
