@@ -1,0 +1,39 @@
+#!/bin/sh
+# Checks for `repo-checks` (the shared pre-push hook), or by hand in a clean checkout.
+#   push   prek (file hygiene, Ruff, ty, validate-pyproject) and pytest on Python 3.14
+#   merge  the same, then the strict docs build and pytest on Python 3.11 to 3.13
+# A prek hook that rewrites a file fails the check.
+set -eu
+
+case ${1-} in
+  push | merge) ;;
+  *) echo "usage: .githooks/check push|merge" >&2; exit 2 ;;
+esac
+cd "$(dirname "$0")/.."
+
+cache=${REPO_CHECKS_CACHE:-$PWD/.cache/checks}
+export UV_FROZEN=1 RUFF_CACHE_DIR="$cache/ruff" CUDA_VISIBLE_DEVICES=
+export OMP_NUM_THREADS=4 RAYON_NUM_THREADS=4 PREK_NO_CONCURRENCY=1
+export UV_CONCURRENT_BUILDS=4 UV_CONCURRENT_INSTALLS=4
+
+use_python() {
+  export UV_PYTHON="$1" UV_PROJECT_ENVIRONMENT="$cache/venv-$1"
+}
+
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+run() {
+  echo "check: $* (Python $UV_PYTHON)"
+  "$@" >"$log" 2>&1 || { cat "$log" >&2; exit 1; }
+}
+
+use_python 3.14
+run uv run prek run --all-files --show-diff-on-failure
+run just test
+[ "$1" = merge ] || exit 0
+
+run just docs-test
+for version in 3.11 3.12 3.13; do
+  use_python "$version"
+  run just test
+done
