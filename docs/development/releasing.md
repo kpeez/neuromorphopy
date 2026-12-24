@@ -15,9 +15,12 @@ A maintainer releases from a local clone with `scripts/release`. It releases the
 Bump the version in a pull request, because `main` accepts no direct push:
 
 ```bash
+git fetch origin
 git switch -c release/next origin/main
 uv version --bump patch   # or minor / major
 git commit -am "bump: version $(uv version --short)"
+git push -u origin release/next
+gh pr create --fill
 ```
 
 After the merge, do a dry run on `main`:
